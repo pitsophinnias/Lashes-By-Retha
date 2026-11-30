@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import Lightbox, { ExpandHint } from './Lightbox.jsx'
 
 const CLASSES = [
   {
@@ -736,7 +737,6 @@ function App() {
   // Chosen custom option (e.g. shade) id, keyed by product id.
   const [selectedCustomOptionId, setSelectedCustomOptionId] = useState({})
   const [productImages, setProductImages] = useState({})
-  const [productPositions, setProductPositions] = useState({})
   const [galleryImages, setGalleryImages] = useState([])
   const [categories, setCategories] = useState([])
   const [productCategories, setProductCategories] = useState({})
@@ -747,6 +747,12 @@ function App() {
   const hashHandledRef = useRef(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [isMobile, setIsMobile] = useState(false)
+  // Full-screen image/video viewer - null when closed, otherwise
+  // { items: [{ type, url, alt }], index }. One piece of state shared by
+  // every tappable image on the page (products, gallery), so there's only
+  // ever one viewer open at a time.
+  const [lightbox, setLightbox] = useState(null)
+  const openLightbox = (items, index = 0) => setLightbox({ items, index })
   const [expandedClassId, setExpandedClassId] = useState(null)
   // 'checking' while we wait for a sleeping backend to wake up, 'ready' once
   // it responds, 'unreachable' once it fails to respond within the timeout.
@@ -1058,18 +1064,16 @@ function App() {
     return () => clearTimeout(timer)
   }, [preorderResult, preorderPendingPollCount])
 
-  // Product images and positions depend on the product list having loaded.
+  // Product images depend on the product list having loaded. Positions
+  // (image_positions) are no longer fetched here - product cards show the
+  // whole photo via object-fit: contain now, so there's nothing left for a
+  // crop-focus position to do on this site; see the README note on it.
   useEffect(() => {
     products.forEach(async p => {
       try {
         const res = await fetch(`${API}/api/upload/products/${p.id}`)
         const data = await res.json()
         if (data && data.url) setProductImages(prev => ({ ...prev, [p.id]: data.url }))
-      } catch {}
-      try {
-        const posRes = await fetch(`${API}/api/position/products/${p.id}`)
-        const posData = await posRes.json()
-        if (posData && posData.position) setProductPositions(prev => ({ ...prev, [p.id]: posData.position }))
       } catch {}
     })
   }, [products])
@@ -1619,19 +1623,25 @@ function App() {
   // own badge, lead time and a Pre-order button in place of Add to Cart.
   const renderPreorderCard = (product) => (
     <div className="product-card" key={product.id}>
-      <div style={{ height: '240px', overflow: 'hidden', position: 'relative' }}>
+      <div
+        className="product-image-box hbh-image-box"
+        role={productImages[product.id] ? 'button' : undefined}
+        tabIndex={productImages[product.id] ? 0 : undefined}
+        aria-label={productImages[product.id] ? `View full image of ${product.name}` : undefined}
+        onClick={() => productImages[product.id] && openLightbox([{ type: 'image', url: mediaUrl(productImages[product.id]), alt: product.name }])}
+        onKeyDown={(e) => { if (productImages[product.id] && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openLightbox([{ type: 'image', url: mediaUrl(productImages[product.id]), alt: product.name }]) } }}
+      >
         {productImages[product.id] ? (
-          <img
-            className="product-img"
-            src={mediaUrl(productImages[product.id])}
-            alt={product.name}
-            style={{
-              width: '100%', height: '240px', objectFit: 'cover', display: 'block',
-              objectPosition: productPositions[product.id]
-                ? `${productPositions[product.id].x}% ${productPositions[product.id].y}%`
-                : '50% 50%',
-            }}
-          />
+          <>
+            <div className="product-image-blur-bg" style={{ backgroundImage: `url(${mediaUrl(productImages[product.id])})` }} aria-hidden="true" />
+            <img
+              className="product-img"
+              src={mediaUrl(productImages[product.id])}
+              alt={product.name}
+              loading="lazy"
+            />
+            <ExpandHint />
+          </>
         ) : (
           <div className="product-image-placeholder">Product Image</div>
         )}
@@ -1816,23 +1826,25 @@ function App() {
 
     return (
       <div className="product-card" key={product.id}>
-        <div style={{ height: '240px', overflow: 'hidden', position: 'relative' }}>
+        <div
+          className="product-image-box hbh-image-box"
+          role={productImages[product.id] ? 'button' : undefined}
+          tabIndex={productImages[product.id] ? 0 : undefined}
+          aria-label={productImages[product.id] ? `View full image of ${product.name}` : undefined}
+          onClick={() => productImages[product.id] && openLightbox([{ type: 'image', url: mediaUrl(productImages[product.id]), alt: product.name }])}
+          onKeyDown={(e) => { if (productImages[product.id] && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openLightbox([{ type: 'image', url: mediaUrl(productImages[product.id]), alt: product.name }]) } }}
+        >
           {productImages[product.id] ? (
-            <img
-              className="product-img"
-              src={mediaUrl(productImages[product.id])}
-              alt={product.name}
-              style={{
-                width: '100%',
-                height: '240px',
-                objectFit: 'cover',
-                display: 'block',
-                transition: 'transform 0.3s ease',
-                objectPosition: productPositions[product.id]
-                  ? `${productPositions[product.id].x}% ${productPositions[product.id].y}%`
-                  : '50% 50%',
-              }}
-            />
+            <>
+              <div className="product-image-blur-bg" style={{ backgroundImage: `url(${mediaUrl(productImages[product.id])})` }} aria-hidden="true" />
+              <img
+                className="product-img"
+                src={mediaUrl(productImages[product.id])}
+                alt={product.name}
+                loading="lazy"
+              />
+              <ExpandHint />
+            </>
           ) : (
             <div className="product-image-placeholder">Product Image</div>
           )}
@@ -2372,12 +2384,45 @@ function App() {
           flex-direction: column;
         }
 
+        /* Shows the whole photo, never cropped: a fixed-ratio box with a
+           softly blurred copy of the same image filling the background
+           (so letterboxing reads as intentional, not empty), the real
+           photo sitting on top at object-fit: contain. */
+        .hbh-image-box {
+          position: relative;
+          cursor: pointer;
+        }
+
+        .product-image-box {
+          aspect-ratio: 4 / 5;
+          overflow: hidden;
+          background-color: #FADADD;
+        }
+
+        .product-image-blur-bg {
+          position: absolute;
+          inset: 0;
+          background-size: cover;
+          background-position: center;
+          filter: blur(18px) brightness(0.92);
+          transform: scale(1.15);
+        }
+
+        .product-img {
+          position: relative;
+          width: 100%;
+          height: 100%;
+          object-fit: contain;
+          display: block;
+          transition: transform 0.3s ease;
+        }
+
         .product-card:hover .product-img {
-          transform: scale(1.04);
+          transform: scale(1.03);
         }
 
         .product-image-placeholder {
-          height: 240px;
+          aspect-ratio: 4 / 5;
           background-color: #FADADD;
           display: flex;
           align-items: center;
@@ -2385,6 +2430,16 @@ function App() {
           color: #C47A8A;
           font-size: 13px;
           font-style: italic;
+        }
+
+        @media (max-width: 768px) {
+          /* Cards are already full-width in a single column below (see
+             .category-expanded-products and .product-grid) - a taller
+             ratio on top of that makes the photo itself the dominant
+             thing on the card, which is the whole point on a phone. */
+          .product-image-box, .product-image-placeholder {
+            aspect-ratio: 3 / 4;
+          }
         }
 
         .product-badge {
@@ -2610,7 +2665,10 @@ function App() {
         }
 
         @media (max-width: 768px) {
-          .product-grid { grid-template-columns: repeat(2, 1fr) !important; }
+          /* One full-width card per row on mobile - the point is to let
+             the whole photo (shown via object-fit: contain now, not
+             cropped) read as big as possible, not to fit more per row. */
+          .product-grid { grid-template-columns: 1fr !important; }
         }
 
         /* Contact */
@@ -2705,7 +2763,7 @@ function App() {
           .hero-btn { width: 100% !important; max-width: 280px !important; }
 
           /* Products */
-          .product-grid { grid-template-columns: repeat(2, 1fr) !important; gap: 12px !important; }
+          .product-grid { grid-template-columns: 1fr !important; gap: 16px !important; }
           .products-section { padding: 60px 16px !important; }
           .product-card-body { padding: 12px 14px 14px 14px !important; }
           .product-name { margin-bottom: 4px !important; }
@@ -3740,10 +3798,16 @@ function App() {
         {backendStatus !== 'ready' ? renderBackendStatus() : (
         <div className="gallery-grid">
           {galleryImages.length > 0 ? (
-            galleryImages.map((img) => (
+            galleryImages.map((img, i) => (
               <div
                 key={img.filename}
-                style={{ borderRadius: '10px', overflow: 'hidden', marginBottom: '12px', breakInside: 'avoid' }}
+                className="hbh-image-box"
+                role="button"
+                tabIndex={0}
+                aria-label={`View full ${img.type === 'video' ? 'video' : 'image'} ${i + 1} of ${galleryImages.length}`}
+                style={{ borderRadius: '10px', overflow: 'hidden', marginBottom: '12px', breakInside: 'avoid', position: 'relative', cursor: 'pointer' }}
+                onClick={() => openLightbox(galleryImages.map(g => ({ type: g.type, url: mediaUrl(g.url), alt: 'Lash work' })), i)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLightbox(galleryImages.map(g => ({ type: g.type, url: mediaUrl(g.url), alt: 'Lash work' })), i) } }}
               >
                 {img.type === 'video' ? (
                   <video
@@ -3758,9 +3822,11 @@ function App() {
                   <img
                     src={mediaUrl(img.url)}
                     alt="Lash work"
+                    loading="lazy"
                     style={{ width: '100%', height: '220px', objectFit: 'cover', display: 'block' }}
                   />
                 )}
+                <ExpandHint />
               </div>
             ))
           ) : (
@@ -4840,6 +4906,14 @@ function App() {
           </div>
         )
       })()}
+
+      {lightbox && (
+        <Lightbox
+          items={lightbox.items}
+          startIndex={lightbox.index}
+          onClose={() => setLightbox(null)}
+        />
+      )}
     </div>
   )
 }
