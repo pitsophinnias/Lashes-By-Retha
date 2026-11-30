@@ -7,6 +7,7 @@ const path = require('path')
 const fs = require('fs')
 const crypto = require('crypto')
 const multer = require('multer')
+const { deleteImageSizes } = require('./imageSizes')
 
 const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || path.join(__dirname, '..', '..', 'uploads'))
 const PUBLIC_PREFIX = '/uploads'
@@ -93,11 +94,14 @@ const resolveUploadPath = (url) => {
 
 // Best-effort delete - a missing file or bad URL never throws, since
 // callers use this to clean up after a DB row that might already be
-// pointing at a file that's gone for other reasons.
+// pointing at a file that's gone for other reasons. Also removes the
+// card/large sizes generated for this file, if any - deleting, replacing
+// or removing an image must never leave orphaned sizes behind.
 const deleteByUrl = (url) => {
   const resolved = resolveUploadPath(url)
   if (!resolved) return
   try { fs.unlinkSync(resolved) } catch {}
+  deleteImageSizes(resolved)
 }
 
 module.exports = {

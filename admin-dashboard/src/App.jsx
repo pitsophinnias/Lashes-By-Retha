@@ -3,6 +3,7 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell
 } from 'recharts'
 import { ConfirmProvider, useConfirmDialog } from './ConfirmDialog.jsx'
+import SizedImage from './SizedImage.jsx'
 import { ToastProvider, useToast } from './Toast.jsx'
 import { PAGE_TITLES, PATH_TO_PAGE, pageForPath, pathForPage } from './router.js'
 import MessageCustomerPanel from './MessageCustomerPanel.jsx'
@@ -4168,8 +4169,9 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                                 >
                       <div className="card-img" style={{ overflow: 'hidden' }}>
                         {productImages[p.id] ? (
-                          <img
-                            src={`${mediaUrl(productImages[p.id])}?t=${Date.now()}`}
+                          <SizedImage
+                            variant="card"
+                            src={mediaUrl(productImages[p.id])}
                             alt={p.name}
                             style={{ width: '88px', height: '88px', borderRadius: '10px', objectFit: 'cover' }}
                           />
@@ -5007,8 +5009,9 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                       >
                         <div className="card-img" style={{ overflow: 'hidden', width: '90px', height: '120px' }}>
                           {productImages[p.id] ? (
-                            <img
-                              src={`${mediaUrl(productImages[p.id])}?t=${Date.now()}`}
+                            <SizedImage
+                              variant="large"
+                              src={mediaUrl(productImages[p.id])}
                               alt={p.name}
                               style={{
                                 width: '90px',
@@ -5112,8 +5115,9 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                       >
                         <div className="card-img" style={{ overflow: 'hidden', width: '90px', height: '120px' }}>
                           {classImages[c.id] ? (
-                            <img
-                              src={`${mediaUrl(classImages[c.id])}?t=${Date.now()}`}
+                            <SizedImage
+                              variant="large"
+                              src={mediaUrl(classImages[c.id])}
                               alt={c.name}
                               style={{
                                 width: '90px',
@@ -5217,7 +5221,8 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                                 playsInline
                               />
                             ) : (
-                              <img
+                              <SizedImage
+                                variant="card"
                                 src={mediaUrl(img.url)}
                                 alt={img.filename}
                               />
@@ -5777,7 +5782,7 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                                         />
                                         <div style={{ width: 48, height: 48, borderRadius: 8, overflow: 'hidden', background: '#F7EEF0', flexShrink: 0 }}>
                                           {productImages[p.id] && (
-                                            <img src={mediaUrl(productImages[p.id])} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                            <SizedImage variant="card" src={mediaUrl(productImages[p.id])} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                                           )}
                                         </div>
                                         <div>

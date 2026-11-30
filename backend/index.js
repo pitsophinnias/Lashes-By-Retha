@@ -21,6 +21,7 @@ const {
   isVideoExtension,
   UPLOAD_DIR,
 } = require('./src/storage/local')
+const { generateImageSizes, sizeUrlFor } = require('./src/storage/imageSizes')
 const ozow = require('./ozow')
 const payflex = require('./payflex')
 const { normaliseSaPhone } = require('./phone')
@@ -4873,6 +4874,19 @@ app.post('/api/upload/:type/:id', authenticate, uploadLimiter, requireRole('sysa
   const url = relativeUrlForFile(req.file)
   const resourceType = isVideoExtension(req.file.filename) ? 'video' : 'image'
 
+  if (resourceType === 'image') {
+    try {
+      await generateImageSizes(req.file.path)
+    } catch (err) {
+      deleteByUrl(url)
+      await logSecurityEvent({
+        type: 'upload_rejected', severity: SEVERITY.INFO, ip: req.ip, identifier: req.user?.username,
+        route: 'POST /api/upload/:type/:id', details: 'Failed to process image',
+      })
+      return res.status(400).json({ error: "We couldn't process that image - please try a different photo." })
+    }
+  }
+
   try {
     // A category's cover image lives directly on categories.image_url -
     // never in media, which is keyed by (type, item_id) for everything
@@ -4920,6 +4934,19 @@ app.post('/api/upload/gallery', authenticate, uploadLimiter, requireRole('sysadm
 
   const url = relativeUrlForFile(req.file)
   const fileType = isVideoExtension(req.file.filename) ? 'video' : 'image'
+
+  if (fileType === 'image') {
+    try {
+      await generateImageSizes(req.file.path)
+    } catch (err) {
+      deleteByUrl(url)
+      await logSecurityEvent({
+        type: 'upload_rejected', severity: SEVERITY.INFO, ip: req.ip, identifier: req.user?.username,
+        route: 'POST /api/upload/gallery', details: 'Failed to process image',
+      })
+      return res.status(400).json({ error: "We couldn't process that image - please try a different photo." })
+    }
+  }
 
   try {
     await pool.query(
