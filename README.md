@@ -10,7 +10,7 @@ Sections: Product marketplace, Beauty class enrolment, Setmore API integration (
 2. cd admin-dashboard && npm install && npm run dev — http://localhost:5274
 3. cd customer-site && npm install && npm run dev — http://localhost:5273
 
-Tests: `npm test` in backend (against TEST_DATABASE_URL, see below); `npm test` in customer-site (Vitest + Testing Library - currently just the image viewer in `src/Lightbox.test.jsx`).
+Tests: `npm test` in backend (against TEST_DATABASE_URL, see below); `npm test` in customer-site (Vitest + Testing Library - the image viewer, the product details sheet, and the overlay-nesting/back-button behaviour between them).
 
 ## Environment variables
 
@@ -103,11 +103,13 @@ Alerts (20+ failed logins in 15 min, a username lockout, the same IP hitting rat
 
 On the server, `authenticate` re-checks the user is still active on every request (a deactivated staff member is locked out on their very next request, not at their next login), and `JWT_SECRET` is required to be at least 32 characters in production (enforced at startup). Set `HOST=127.0.0.1` in production so the API is only reachable through Nginx.
 
-## Product photos and the image viewer
+## Product photos, the compact grid and the image viewer
 
 Product and gallery images are tappable on the customer site: tapping one opens it full screen (a lightbox) over a dark backdrop, scaled to fit with nothing cut off. With more than one image (the gallery), swipe on mobile or use the arrow keys/on-screen arrows on desktop, with a "2 of 5"-style counter; gallery videos open in the same viewer with playback controls. Close with the X, the backdrop, Esc, or the phone's back button (closing is wired through the browser's own history so Back closes the viewer instead of leaving the page).
 
-Product cards themselves no longer crop the photo: the image shows in full via `object-fit: contain` in a tall (4:5, taller still on mobile) box, with a softly blurred copy of the same photo filling the background so the letterboxing looks deliberate rather than empty space. On mobile the shop grid is one full-width card per row specifically so the photo reads as big as possible.
+Product cards themselves never crop the photo: the image shows in full via `object-fit: contain` in a tall (4:5, taller still on mobile) box, with a softly blurred copy of the same photo filling the background so the letterboxing looks deliberate rather than empty space. The shop grid (and the pre-order products and flat fallback grids - all three share the same CSS) is 2 cards per row on phones, 3 from tablet width (768px) up, 4 from desktop width (1100px) up.
+
+Each card itself is compact - just a badge, the name, a one-line subtitle (the product's "short details" field) and the price, with a single button ("Add to Cart", "Choose Options", or a disabled "Sold Out"). Tapping anywhere on a card (other than the photo, which opens the lightbox instead) or its "Choose Options" button opens a **product details sheet** - a bottom sheet on phones, a centred modal on desktop - showing the full description, spec text, and all of the existing length/curl/shade option pickers with their existing stock and pricing rules untouched, just relocated. Adding to cart from the sheet closes it and shows the normal cart feedback. The sheet closes the same four ways as the lightbox; opening the lightbox from inside the sheet (tapping its photo) nests correctly - Back closes the lightbox first, then the sheet.
 
 **What happened to image positions** - the admin's position-adjustment control (the up/down/left/right arrows under a product's image, backed by the `image_positions` table) existed to choose which part of the photo stayed visible when it was cropped. Product cards no longer crop at all, so that adjustment has no visible effect there any more; it was already inert for class/course images too, since the customer site has never displayed those. The admin control and the backend table are both left in place (nothing was removed), in case a future cropped use (a hero or banner image, say) needs it again.
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useHistoryClose, useBodyScrollLock } from './useOverlay.js'
 
 // Full-screen image/video viewer. items: [{ type: 'image' | 'video', url, alt }].
 // Handles its own history entry (so the phone's back button closes it
@@ -23,7 +24,8 @@ export default function Lightbox({ items, startIndex = 0, onClose }) {
   // back button instead of closing directly - that's what keeps the
   // history entry pushed below in sync, so there's only ever one path
   // (popstate) that actually removes the viewer from the page.
-  const requestClose = () => window.history.back()
+  const requestClose = useHistoryClose(onClose)
+  useBodyScrollLock()
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -35,20 +37,6 @@ export default function Lightbox({ items, startIndex = 0, onClose }) {
     return () => document.removeEventListener('keydown', onKeyDown)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index, hasMultiple])
-
-  useEffect(() => {
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => { document.body.style.overflow = previousOverflow }
-  }, [])
-
-  useEffect(() => {
-    window.history.pushState({ hbhLightbox: true }, '')
-    const onPopState = () => onClose()
-    window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
 
   useEffect(() => {
     dialogRef.current?.focus()

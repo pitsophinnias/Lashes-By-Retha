@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import Lightbox, { ExpandHint } from './Lightbox.jsx'
+import ProductSheet from './ProductSheet.jsx'
+import { getCardButtonState } from './productCard.js'
 
 const CLASSES = [
   {
@@ -753,6 +755,9 @@ function App() {
   // ever one viewer open at a time.
   const [lightbox, setLightbox] = useState(null)
   const openLightbox = (items, index = 0) => setLightbox({ items, index })
+  // Product id whose full-details sheet is open, or null. Only ever one
+  // open at a time, same idea as the lightbox above.
+  const [detailsSheetProductId, setDetailsSheetProductId] = useState(null)
   const [expandedClassId, setExpandedClassId] = useState(null)
   // 'checking' while we wait for a sleeping backend to wake up, 'ready' once
   // it responds, 'unreachable' once it fails to respond within the timeout.
@@ -1647,26 +1652,23 @@ function App() {
         )}
         {product.onSale && <span className="sale-badge">SAVE R {product.saveAmount.toFixed(2)}</span>}
       </div>
-      <div className="product-card-body" style={{ padding: '16px 18px 20px 18px', flex: 1, display: 'flex', flexDirection: 'column' }}>
-        <span className="product-badge" style={{ marginBottom: '8px', background: '#6A1B9A' }}>Pre-order</span>
-        <h3 className="product-name">{product.name}</h3>
-        <p className="product-description">{product.description}</p>
-        <div className="product-detail-line" style={{ fontSize: '11px', color: '#C4A0A8', letterSpacing: '0.3px', marginBottom: '10px', fontStyle: 'italic', textTransform: 'uppercase' }}>
-          {product.detail}
-        </div>
+      <div className="product-card-compact-body">
+        <span className="product-badge" style={{ background: '#6A1B9A' }}>Pre-order</span>
+        <h3 className="product-name-compact">{product.name}</h3>
+        {product.detail && <div className="product-subtitle-compact">{product.detail}</div>}
         {product.hasCustomOptions && optionPricesVary(product.customOptions) ? (
-          <p className="product-price">From R {product.price.toFixed(2)}</p>
+          <p className="product-price-compact">From R {product.price.toFixed(2)}</p>
         ) : product.onSale ? (
-          <p className="product-price">
+          <p className="product-price-compact">
             <span style={{ color: '#C4365B' }}>R {product.price.toFixed(2)}</span>{' '}
             <span style={{ color: '#9A8A8E', fontWeight: 400, textDecoration: 'line-through', fontSize: '0.85em' }}>
               R {product.originalPrice.toFixed(2)}
             </span>
           </p>
         ) : (
-          <p className="product-price">R {product.price.toFixed(2)}</p>
+          <p className="product-price-compact">R {product.price.toFixed(2)}</p>
         )}
-        <div style={{ fontSize: '12px', color: '#7A6670', marginBottom: '12px' }}>
+        <div style={{ fontSize: '11px', color: '#7A6670', marginBottom: '10px', flex: 1 }}>
           Ready in {preorderLeadTime.minDays} to {preorderLeadTime.maxDays} days
           {product.preorderExpectedDate && (
             <> · Expected: {new Date(product.preorderExpectedDate).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' })}</>
@@ -1824,53 +1826,109 @@ function App() {
       addToCart(item)
     }
 
+    // Compact card: no options shown here at all, just enough to decide
+    // what to tap - see productCard.js for the sold-out/button logic.
+    const cardButton = getCardButtonState({
+      hasOptions, hasCustomOptions,
+      options: product.options, customOptions: product.customOptions,
+      stockQuantity: product.stockQuantity,
+    })
+    const openSheet = () => setDetailsSheetProductId(product.id)
+    const handleCardButtonClick = (e) => {
+      e.stopPropagation()
+      if (cardButton.opensSheet) openSheet()
+      else if (cardButton.addsDirectly) handleAdd()
+    }
+
+    // Shared by the compact card and the details sheet below, so the
+    // photo/lightbox markup and its click handling exist in exactly one
+    // place. stopPropagate is true on the card (which has its own
+    // card-wide "open the sheet" click handler to not trigger too) and
+    // false inside the sheet (nothing above it to avoid triggering).
+    const renderImageBox = (stopPropagate) => (
+      <div
+        className="product-image-box hbh-image-box"
+        role={productImages[product.id] ? 'button' : undefined}
+        tabIndex={productImages[product.id] ? 0 : undefined}
+        aria-label={productImages[product.id] ? `View full image of ${product.name}` : undefined}
+        onClick={(e) => {
+          if (stopPropagate) e.stopPropagation()
+          if (productImages[product.id]) openLightbox([{ type: 'image', url: mediaUrl(productImages[product.id]), alt: product.name }])
+        }}
+        onKeyDown={(e) => {
+          if (productImages[product.id] && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault()
+            if (stopPropagate) e.stopPropagation()
+            openLightbox([{ type: 'image', url: mediaUrl(productImages[product.id]), alt: product.name }])
+          }
+        }}
+      >
+        {productImages[product.id] ? (
+          <>
+            <div className="product-image-blur-bg" style={{ backgroundImage: `url(${mediaUrl(productImages[product.id])})` }} aria-hidden="true" />
+            <img
+              className="product-img"
+              src={mediaUrl(productImages[product.id])}
+              alt={product.name}
+              loading="lazy"
+            />
+            <ExpandHint />
+          </>
+        ) : (
+          <div className="product-image-placeholder">Product Image</div>
+        )}
+        {showingFromPrice
+          ? anyOptionOnSale && <span className="sale-badge">SALE</span>
+          : pricing.onSale && <span className="sale-badge">SAVE R {pricing.saveAmount.toFixed(2)}</span>}
+      </div>
+    )
+
+    const priceDisplay = (className) => (
+      showingFromPrice ? (
+        <p className={className}>{pricesVary ? 'From ' : ''}R {pricing.price.toFixed(2)}</p>
+      ) : pricing.onSale ? (
+        <p className={className}>
+          <span style={{ color: '#C4365B' }}>R {pricing.price.toFixed(2)}</span>{' '}
+          <span style={{ color: '#9A8A8E', fontWeight: 400, textDecoration: 'line-through', fontSize: '0.85em' }}>
+            R {pricing.originalPrice.toFixed(2)}
+          </span>
+        </p>
+      ) : (
+        <p className={className}>R {pricing.price.toFixed(2)}</p>
+      )
+    )
+
     return (
-      <div className="product-card" key={product.id}>
-        <div
-          className="product-image-box hbh-image-box"
-          role={productImages[product.id] ? 'button' : undefined}
-          tabIndex={productImages[product.id] ? 0 : undefined}
-          aria-label={productImages[product.id] ? `View full image of ${product.name}` : undefined}
-          onClick={() => productImages[product.id] && openLightbox([{ type: 'image', url: mediaUrl(productImages[product.id]), alt: product.name }])}
-          onKeyDown={(e) => { if (productImages[product.id] && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openLightbox([{ type: 'image', url: mediaUrl(productImages[product.id]), alt: product.name }]) } }}
-        >
-          {productImages[product.id] ? (
-            <>
-              <div className="product-image-blur-bg" style={{ backgroundImage: `url(${mediaUrl(productImages[product.id])})` }} aria-hidden="true" />
-              <img
-                className="product-img"
-                src={mediaUrl(productImages[product.id])}
-                alt={product.name}
-                loading="lazy"
-              />
-              <ExpandHint />
-            </>
-          ) : (
-            <div className="product-image-placeholder">Product Image</div>
-          )}
-          {showingFromPrice
-            ? anyOptionOnSale && <span className="sale-badge">SALE</span>
-            : pricing.onSale && <span className="sale-badge">SAVE R {pricing.saveAmount.toFixed(2)}</span>}
+      <>
+      <div className="product-card" key={product.id} onClick={openSheet}>
+        {renderImageBox(true)}
+        <div className="product-card-compact-body">
+          {product.badge && <span className="product-badge">{product.badge}</span>}
+          <h3 className="product-name-compact">{product.name}</h3>
+          {product.detail && <div className="product-subtitle-compact">{product.detail}</div>}
+          {priceDisplay('product-price-compact')}
+          <button
+            className="btn-add-cart add-to-cart-btn"
+            onClick={handleCardButtonClick}
+            disabled={cardButton.disabled}
+            style={cardButton.disabled ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
+          >
+            {cardButton.label}
+          </button>
         </div>
-        <div className="product-card-body" style={{ padding: '16px 18px 20px 18px', flex: 1, display: 'flex', flexDirection: 'column' }}>
+      </div>
+
+      {detailsSheetProductId === product.id && (
+        <ProductSheet title={product.name} onClose={() => setDetailsSheetProductId(null)}>
+          {renderImageBox(false)}
+          <div className="product-card-body" style={{ padding: '18px 0 0 0', flex: 1, display: 'flex', flexDirection: 'column' }}>
           {product.badge && <span className="product-badge" style={{ marginBottom: '8px' }}>{product.badge}</span>}
           <h3 className="product-name">{product.name}</h3>
           <p className="product-description">{product.description}</p>
           <div className="product-detail-line" style={{ fontSize: '11px', color: '#C4A0A8', letterSpacing: '0.3px', marginBottom: '10px', fontStyle: 'italic', textTransform: 'uppercase' }}>
             {product.detail}
           </div>
-          {showingFromPrice ? (
-            <p className="product-price">{pricesVary ? 'From ' : ''}R {pricing.price.toFixed(2)}</p>
-          ) : pricing.onSale ? (
-            <p className="product-price">
-              <span style={{ color: '#C4365B' }}>R {pricing.price.toFixed(2)}</span>{' '}
-              <span style={{ color: '#9A8A8E', fontWeight: 400, textDecoration: 'line-through', fontSize: '0.85em' }}>
-                R {pricing.originalPrice.toFixed(2)}
-              </span>
-            </p>
-          ) : (
-            <p className="product-price">R {pricing.price.toFixed(2)}</p>
-          )}
+          {priceDisplay('product-price')}
 
           {hasOptions && (
             <div className="product-options" style={{ marginBottom: '10px' }}>
@@ -1992,14 +2050,16 @@ function App() {
           </div>
           <button
             className="btn-add-cart add-to-cart-btn"
-            onClick={handleAdd}
+            onClick={() => { handleAdd(); setDetailsSheetProductId(null) }}
             disabled={!choiceComplete || effectiveStock <= 0}
             style={(!choiceComplete || effectiveStock <= 0) ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
           >
             {!choiceComplete ? 'Select Options' : effectiveStock <= 0 ? 'Sold Out' : 'Add to Cart'}
           </button>
-        </div>
-      </div>
+          </div>
+        </ProductSheet>
+      )}
+      </>
     )
   }
 
@@ -2318,19 +2378,30 @@ function App() {
           text-align: left;
         }
 
-        .category-expanded-products {
+        /* Same grid, same breakpoints, wherever products are listed - the
+           shop (by category or the flat fallback) and pre-order products
+           alike: 2 per row on phones (including a 320px-wide one), 3 from
+           tablet width up, 4 from desktop width up. */
+        .category-expanded-products, .product-grid {
           display: grid;
-          grid-template-columns: repeat(3, 1fr);
+          grid-template-columns: repeat(4, 1fr);
           gap: 24px;
           align-items: start;
+          text-align: left;
         }
 
-        @media (max-width: 1100px) {
-          .category-expanded-products { grid-template-columns: repeat(2, 1fr) !important; }
+        @media (max-width: 1099px) {
+          .category-expanded-products, .product-grid {
+            grid-template-columns: repeat(3, 1fr);
+            gap: 18px;
+          }
         }
 
-        @media (max-width: 768px) {
-          .category-expanded-products { grid-template-columns: 1fr !important; gap: 16px !important; }
+        @media (max-width: 767px) {
+          .category-expanded-products, .product-grid {
+            grid-template-columns: repeat(2, 1fr);
+            gap: 10px;
+          }
         }
 
         .category-expanded-header {
@@ -2489,6 +2560,60 @@ function App() {
           padding: 4px 10px;
           border-radius: 20px;
           z-index: 1;
+        }
+
+        /* Compact card body - badge, name, one-line subtitle, price and a
+           single button only; everything else (full description, option
+           pickers, availability detail) lives in the product details
+           sheet instead, reusing this exact same markup there. */
+        .product-card-compact-body {
+          padding: 14px 16px 16px 16px;
+          flex: 1;
+          display: flex;
+          flex-direction: column;
+          cursor: pointer;
+        }
+
+        .product-name-compact {
+          font-family: 'Cormorant Garamond', serif;
+          font-weight: 700;
+          font-size: 17px;
+          color: #2C2C2C;
+          line-height: 1.25;
+          margin-bottom: 4px;
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
+        }
+
+        .product-subtitle-compact {
+          font-size: 11px;
+          color: #C4A0A8;
+          letter-spacing: 0.3px;
+          font-style: italic;
+          text-transform: uppercase;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          margin-bottom: 8px;
+        }
+
+        .product-price-compact {
+          font-size: 17px;
+          font-weight: 700;
+          color: #C47A8A;
+          margin-bottom: 12px;
+          flex: 1;
+        }
+
+        @media (max-width: 767px) {
+          .product-card-compact-body { padding: 10px 12px 12px 12px; }
+          .product-name-compact { font-size: 14px; margin-bottom: 3px; }
+          .product-subtitle-compact { font-size: 10px; margin-bottom: 6px; }
+          .product-price-compact { font-size: 14px; margin-bottom: 8px; }
+          .product-badge { font-size: 10px; padding: 2px 8px; margin-bottom: 6px; }
+          .btn-add-cart { padding: 9px; font-size: 11px; }
         }
 
         .option-select {
@@ -2664,13 +2789,6 @@ function App() {
           }
         }
 
-        @media (max-width: 768px) {
-          /* One full-width card per row on mobile - the point is to let
-             the whole photo (shown via object-fit: contain now, not
-             cropped) read as big as possible, not to fit more per row. */
-          .product-grid { grid-template-columns: 1fr !important; }
-        }
-
         /* Contact */
         #contact {
           padding: 72px 24px;
@@ -2763,7 +2881,6 @@ function App() {
           .hero-btn { width: 100% !important; max-width: 280px !important; }
 
           /* Products */
-          .product-grid { grid-template-columns: 1fr !important; gap: 16px !important; }
           .products-section { padding: 60px 16px !important; }
           .product-card-body { padding: 12px 14px 14px 14px !important; }
           .product-name { margin-bottom: 4px !important; }
@@ -3060,7 +3177,7 @@ function App() {
           // rather than an empty section.
           if (shopCategories.length === 0) {
             return products.length === 0 ? null : (
-              <div className="product-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '24px', textAlign: 'left', alignItems: 'start' }}>
+              <div className="product-grid">
                 {products.map(product => renderProductCard(product))}
               </div>
             )
