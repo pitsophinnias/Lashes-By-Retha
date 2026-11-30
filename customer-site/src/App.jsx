@@ -1,5 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import Lightbox, { ExpandHint } from './Lightbox.jsx'
+import ProductSheet from './ProductSheet.jsx'
+import QuickAddPanel from './QuickAddPanel.jsx'
+import { getCardButtonState, showsPreorderCard, cardObjectPosition } from './productCard.js'
 
 const CLASSES = [
   {
@@ -747,6 +751,34 @@ function App() {
   const hashHandledRef = useRef(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [isMobile, setIsMobile] = useState(false)
+  // Full-screen image/video viewer - null when closed, otherwise
+  // { items: [{ type, url, alt }], index }. One piece of state shared by
+  // every tappable image on the page (products, gallery), so there's only
+  // ever one viewer open at a time.
+  const [lightbox, setLightbox] = useState(null)
+  const openLightbox = (items, index = 0) => setLightbox({ items, index })
+  // Product id whose full-details sheet is open, or null. Only ever one
+  // open at a time, same idea as the lightbox above.
+  const [detailsSheetProductId, setDetailsSheetProductId] = useState(null)
+  // Product id whose Quick Add panel (slides up over the card's photo) is
+  // open, or null - also only ever one at a time. Opening either this or
+  // the details sheet for any product closes the other.
+  const [quickAddProductId, setQuickAddProductId] = useState(null)
+  // Briefly shows "Added" on a card's button right after adding to cart
+  // from the Quick Add panel, before it reverts to its normal label.
+  const [justAddedProductId, setJustAddedProductId] = useState(null)
+
+  // Esc closes the Quick Add panel on desktop - has to live here, not
+  // inside renderProductCard, since that's a plain function called once
+  // per product while rendering, not a component of its own (hooks can't
+  // live there).
+  useEffect(() => {
+    if (!quickAddProductId) return
+    const onKeyDown = (e) => { if (e.key === 'Escape') setQuickAddProductId(null) }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [quickAddProductId])
+
   const [expandedClassId, setExpandedClassId] = useState(null)
   // 'checking' while we wait for a sleeping backend to wake up, 'ready' once
   // it responds, 'unreachable' once it fails to respond within the timeout.
@@ -1058,7 +1090,10 @@ function App() {
     return () => clearTimeout(timer)
   }, [preorderResult, preorderPendingPollCount])
 
-  // Product images and positions depend on the product list having loaded.
+  // Product images and positions depend on the product list having
+  // loaded. Card photos crop with object-fit: cover again (the client
+  // didn't like the blurred-sides look), so the saved image_positions
+  // focus point is back in use there - see the README note on it.
   useEffect(() => {
     products.forEach(async p => {
       try {
@@ -1619,44 +1654,47 @@ function App() {
   // own badge, lead time and a Pre-order button in place of Add to Cart.
   const renderPreorderCard = (product) => (
     <div className="product-card" key={product.id}>
-      <div style={{ height: '240px', overflow: 'hidden', position: 'relative' }}>
+      <div
+        className="product-image-box product-image-box-card hbh-image-box"
+        role={productImages[product.id] ? 'button' : undefined}
+        tabIndex={productImages[product.id] ? 0 : undefined}
+        aria-label={productImages[product.id] ? `View full image of ${product.name}` : undefined}
+        onClick={() => productImages[product.id] && openLightbox([{ type: 'image', url: mediaUrl(productImages[product.id]), alt: product.name }])}
+        onKeyDown={(e) => { if (productImages[product.id] && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openLightbox([{ type: 'image', url: mediaUrl(productImages[product.id]), alt: product.name }]) } }}
+      >
         {productImages[product.id] ? (
-          <img
-            className="product-img"
-            src={mediaUrl(productImages[product.id])}
-            alt={product.name}
-            style={{
-              width: '100%', height: '240px', objectFit: 'cover', display: 'block',
-              objectPosition: productPositions[product.id]
-                ? `${productPositions[product.id].x}% ${productPositions[product.id].y}%`
-                : '50% 50%',
-            }}
-          />
+          <>
+            <img
+              className="product-img product-img-cover"
+              src={mediaUrl(productImages[product.id])}
+              alt={product.name}
+              loading="lazy"
+              style={{ objectPosition: cardObjectPosition(productPositions[product.id]) }}
+            />
+            <ExpandHint />
+          </>
         ) : (
-          <div className="product-image-placeholder">Product Image</div>
+          <div className="product-image-placeholder product-image-placeholder-card">Product Image</div>
         )}
         {product.onSale && <span className="sale-badge">SAVE R {product.saveAmount.toFixed(2)}</span>}
       </div>
-      <div className="product-card-body" style={{ padding: '16px 18px 20px 18px', flex: 1, display: 'flex', flexDirection: 'column' }}>
-        <span className="product-badge" style={{ marginBottom: '8px', background: '#6A1B9A' }}>Pre-order</span>
-        <h3 className="product-name">{product.name}</h3>
-        <p className="product-description">{product.description}</p>
-        <div className="product-detail-line" style={{ fontSize: '11px', color: '#C4A0A8', letterSpacing: '0.3px', marginBottom: '10px', fontStyle: 'italic', textTransform: 'uppercase' }}>
-          {product.detail}
-        </div>
+      <div className="product-card-compact-body">
+        <span className="product-badge" style={{ background: '#6A1B9A' }}>Pre-order</span>
+        <h3 className="product-name-compact">{product.name}</h3>
+        {product.detail && <div className="product-subtitle-compact">{product.detail}</div>}
         {product.hasCustomOptions && optionPricesVary(product.customOptions) ? (
-          <p className="product-price">From R {product.price.toFixed(2)}</p>
+          <p className="product-price-compact">From R {product.price.toFixed(2)}</p>
         ) : product.onSale ? (
-          <p className="product-price">
+          <p className="product-price-compact">
             <span style={{ color: '#C4365B' }}>R {product.price.toFixed(2)}</span>{' '}
             <span style={{ color: '#9A8A8E', fontWeight: 400, textDecoration: 'line-through', fontSize: '0.85em' }}>
               R {product.originalPrice.toFixed(2)}
             </span>
           </p>
         ) : (
-          <p className="product-price">R {product.price.toFixed(2)}</p>
+          <p className="product-price-compact">R {product.price.toFixed(2)}</p>
         )}
-        <div style={{ fontSize: '12px', color: '#7A6670', marginBottom: '12px' }}>
+        <div style={{ fontSize: '11px', color: '#7A6670', marginBottom: '10px', flex: 1 }}>
           Ready in {preorderLeadTime.minDays} to {preorderLeadTime.maxDays} days
           {product.preorderExpectedDate && (
             <> · Expected: {new Date(product.preorderExpectedDate).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' })}</>
@@ -1675,7 +1713,7 @@ function App() {
   )
 
   const renderProductCard = (product) => {
-    if (product.preorderEnabled) return renderPreorderCard(product)
+    if (showsPreorderCard(product)) return renderPreorderCard(product)
     const hasOptions = product.options && product.options.length > 0
     const hasCustomOptions = !hasOptions && product.hasCustomOptions && product.customOptions && product.customOptions.length > 0
     const selectedCustomOption = hasCustomOptions
@@ -1814,51 +1852,185 @@ function App() {
       addToCart(item)
     }
 
-    return (
-      <div className="product-card" key={product.id}>
-        <div style={{ height: '240px', overflow: 'hidden', position: 'relative' }}>
+    // Compact card: no options shown here at all, just enough to decide
+    // what to tap - see productCard.js for the sold-out/button logic.
+    const quickAddOpen = quickAddProductId === product.id
+    const cardButton = getCardButtonState({
+      hasOptions, hasCustomOptions,
+      options: product.options, customOptions: product.customOptions,
+      stockQuantity: product.stockQuantity,
+      quickAddOpen, choiceComplete,
+    })
+    const justAdded = justAddedProductId === product.id
+    const openSheet = () => { setQuickAddProductId(null); setDetailsSheetProductId(product.id) }
+    const openQuickAdd = () => { setDetailsSheetProductId(null); setQuickAddProductId(product.id) }
+    const closeQuickAdd = () => setQuickAddProductId(null)
+    const addFromQuickAdd = () => {
+      handleAdd()
+      setQuickAddProductId(null)
+      setJustAddedProductId(product.id)
+      setTimeout(() => setJustAddedProductId((current) => (current === product.id ? null : current)), 1200)
+    }
+    const handleCardButtonClick = (e) => {
+      e.stopPropagation()
+      if (cardButton.action === 'openQuickAdd') openQuickAdd()
+      else if (cardButton.action === 'add') {
+        if (quickAddOpen) { if (!cardButton.disabled) addFromQuickAdd() }
+        else handleAdd()
+      }
+    }
+
+    // Quick Add panel content, in the same generic { id, heading, chips }
+    // shape regardless of whether this product uses length/curl options
+    // or named custom options - built from the exact same
+    // lengths/curls/lengthDisabledForCurl/curlDisabled/selectedCustomOption
+    // data the details sheet's own pickers use just below, never a second
+    // copy of the availability rules.
+    const quickAddGroups = hasOptions
+      ? [
+          {
+            id: 'length',
+            heading: 'Length (mm)',
+            chips: lengths.map((len) => ({
+              key: String(len), label: String(len),
+              selected: sel.lengthMm === len, disabled: lengthDisabledForCurl(len),
+            })),
+          },
+          ...(showCurlPicker ? [{
+            id: 'curl',
+            heading: 'Curl',
+            chips: curls.map((curl) => ({
+              key: curl, label: curl,
+              selected: sel.curl === curl, disabled: curlDisabled(curl),
+            })),
+          }] : []),
+        ]
+      : hasCustomOptions
+      ? [{
+          id: 'custom',
+          heading: product.optionLabel,
+          chips: product.customOptions.map((o) => ({
+            key: String(o.id), label: o.name,
+            selected: selectedCustomOptionId[product.id] === o.id,
+            disabled: !o.isActive || o.stockQuantity <= 0,
+          })),
+        }]
+      : []
+
+    const handleQuickAddChipSelect = (groupId, key) => {
+      if (groupId === 'length') pickLength(Number(key))
+      else if (groupId === 'curl') pickCurl(key)
+      else if (groupId === 'custom') {
+        const id = Number(key)
+        setSelectedCustomOptionId((prev) => ({ ...prev, [product.id]: prev[product.id] === id ? null : id }))
+      }
+    }
+
+    // Shared by the compact card and the details sheet below, so the
+    // photo/lightbox markup and its click handling exist in exactly one
+    // place. stopPropagate is true on the card (which has its own
+    // card-wide "open the sheet" click handler to not trigger too) and
+    // false inside the sheet (nothing above it to avoid triggering).
+    // overlay (card only) is the Quick Add panel, covering just this box.
+    // variant 'card': fills its 3:4 box with object-fit: cover, using the
+    // product's saved image_positions focus point - matches the shop
+    // grid's thumbnail. variant 'sheet' (default): the full, uncropped
+    // photo via object-fit: contain with a blurred copy of itself behind
+    // it, so letterboxing reads as deliberate rather than empty space.
+    const renderImageBox = (stopPropagate, overlay, variant = 'sheet') => {
+      const isCard = variant === 'card'
+      const objectPosition = cardObjectPosition(productPositions[product.id])
+      return (
+        <div
+          className={`product-image-box${isCard ? ' product-image-box-card' : ''} hbh-image-box`}
+          role={productImages[product.id] ? 'button' : undefined}
+          tabIndex={productImages[product.id] ? 0 : undefined}
+          aria-label={productImages[product.id] ? `View full image of ${product.name}` : undefined}
+          onClick={(e) => {
+            if (stopPropagate) e.stopPropagation()
+            if (productImages[product.id]) openLightbox([{ type: 'image', url: mediaUrl(productImages[product.id]), alt: product.name }])
+          }}
+          onKeyDown={(e) => {
+            if (productImages[product.id] && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault()
+              if (stopPropagate) e.stopPropagation()
+              openLightbox([{ type: 'image', url: mediaUrl(productImages[product.id]), alt: product.name }])
+            }
+          }}
+        >
           {productImages[product.id] ? (
-            <img
-              className="product-img"
-              src={mediaUrl(productImages[product.id])}
-              alt={product.name}
-              style={{
-                width: '100%',
-                height: '240px',
-                objectFit: 'cover',
-                display: 'block',
-                transition: 'transform 0.3s ease',
-                objectPosition: productPositions[product.id]
-                  ? `${productPositions[product.id].x}% ${productPositions[product.id].y}%`
-                  : '50% 50%',
-              }}
-            />
+            <>
+              {!isCard && (
+                <div className="product-image-blur-bg" style={{ backgroundImage: `url(${mediaUrl(productImages[product.id])})` }} aria-hidden="true" />
+              )}
+              <img
+                className={isCard ? 'product-img product-img-cover' : 'product-img'}
+                src={mediaUrl(productImages[product.id])}
+                alt={product.name}
+                loading="lazy"
+                style={isCard ? { objectPosition } : undefined}
+              />
+              <ExpandHint />
+            </>
           ) : (
-            <div className="product-image-placeholder">Product Image</div>
+            <div className={`product-image-placeholder${isCard ? ' product-image-placeholder-card' : ''}`}>Product Image</div>
           )}
           {showingFromPrice
             ? anyOptionOnSale && <span className="sale-badge">SALE</span>
             : pricing.onSale && <span className="sale-badge">SAVE R {pricing.saveAmount.toFixed(2)}</span>}
+          {overlay}
         </div>
-        <div className="product-card-body" style={{ padding: '16px 18px 20px 18px', flex: 1, display: 'flex', flexDirection: 'column' }}>
+      )
+    }
+
+    const priceDisplay = (className) => (
+      showingFromPrice ? (
+        <p className={className}>{pricesVary ? 'From ' : ''}R {pricing.price.toFixed(2)}</p>
+      ) : pricing.onSale ? (
+        <p className={className}>
+          <span style={{ color: '#C4365B' }}>R {pricing.price.toFixed(2)}</span>{' '}
+          <span style={{ color: '#9A8A8E', fontWeight: 400, textDecoration: 'line-through', fontSize: '0.85em' }}>
+            R {pricing.originalPrice.toFixed(2)}
+          </span>
+        </p>
+      ) : (
+        <p className={className}>R {pricing.price.toFixed(2)}</p>
+      )
+    )
+
+    return (
+      <>
+      <div className="product-card" key={product.id} onClick={openSheet}>
+        {renderImageBox(true, quickAddOpen && (
+          <QuickAddPanel groups={quickAddGroups} onSelectChip={handleQuickAddChipSelect} onClose={(e) => { e.stopPropagation(); closeQuickAdd() }} />
+        ), 'card')}
+        <div className="product-card-compact-body">
+          {product.badge && <span className="product-badge">{product.badge}</span>}
+          <h3 className="product-name-compact">{product.name}</h3>
+          {product.detail && <div className="product-subtitle-compact">{product.detail}</div>}
+          {priceDisplay('product-price-compact')}
+          <button
+            className="btn-add-cart add-to-cart-btn"
+            onClick={handleCardButtonClick}
+            disabled={cardButton.disabled}
+            style={cardButton.disabled ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
+          >
+            {justAdded ? 'Added' : cardButton.label}
+          </button>
+        </div>
+      </div>
+
+      {detailsSheetProductId === product.id && (
+        <ProductSheet title={product.name} onClose={() => setDetailsSheetProductId(null)}>
+          {renderImageBox(false)}
+          <div className="product-card-body" style={{ padding: '18px 0 0 0', flex: 1, display: 'flex', flexDirection: 'column' }}>
           {product.badge && <span className="product-badge" style={{ marginBottom: '8px' }}>{product.badge}</span>}
           <h3 className="product-name">{product.name}</h3>
           <p className="product-description">{product.description}</p>
           <div className="product-detail-line" style={{ fontSize: '11px', color: '#C4A0A8', letterSpacing: '0.3px', marginBottom: '10px', fontStyle: 'italic', textTransform: 'uppercase' }}>
             {product.detail}
           </div>
-          {showingFromPrice ? (
-            <p className="product-price">{pricesVary ? 'From ' : ''}R {pricing.price.toFixed(2)}</p>
-          ) : pricing.onSale ? (
-            <p className="product-price">
-              <span style={{ color: '#C4365B' }}>R {pricing.price.toFixed(2)}</span>{' '}
-              <span style={{ color: '#9A8A8E', fontWeight: 400, textDecoration: 'line-through', fontSize: '0.85em' }}>
-                R {pricing.originalPrice.toFixed(2)}
-              </span>
-            </p>
-          ) : (
-            <p className="product-price">R {pricing.price.toFixed(2)}</p>
-          )}
+          {priceDisplay('product-price')}
 
           {hasOptions && (
             <div className="product-options" style={{ marginBottom: '10px' }}>
@@ -1980,14 +2152,16 @@ function App() {
           </div>
           <button
             className="btn-add-cart add-to-cart-btn"
-            onClick={handleAdd}
+            onClick={() => { handleAdd(); setDetailsSheetProductId(null) }}
             disabled={!choiceComplete || effectiveStock <= 0}
             style={(!choiceComplete || effectiveStock <= 0) ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
           >
             {!choiceComplete ? 'Select Options' : effectiveStock <= 0 ? 'Sold Out' : 'Add to Cart'}
           </button>
-        </div>
-      </div>
+          </div>
+        </ProductSheet>
+      )}
+      </>
     )
   }
 
@@ -2306,19 +2480,33 @@ function App() {
           text-align: left;
         }
 
-        .category-expanded-products {
+        /* Same grid, same breakpoints, wherever products are listed - the
+           shop (by category or the flat fallback) and pre-order products
+           alike: 2 per row on phones (including a 320px-wide one), 3 from
+           tablet width up, 4 from desktop width up. */
+        .category-expanded-products, .product-grid {
           display: grid;
-          grid-template-columns: repeat(3, 1fr);
+          grid-template-columns: repeat(4, 1fr);
           gap: 24px;
-          align-items: start;
+          /* Default (stretch) on purpose - cards in the same row line up
+             to the same height (price/button pinned to the bottom via
+             .product-price-compact's own flex: 1) whether or not a card
+             has a badge above its name. */
+          text-align: left;
         }
 
-        @media (max-width: 1100px) {
-          .category-expanded-products { grid-template-columns: repeat(2, 1fr) !important; }
+        @media (max-width: 1099px) {
+          .category-expanded-products, .product-grid {
+            grid-template-columns: repeat(3, 1fr);
+            gap: 18px;
+          }
         }
 
-        @media (max-width: 768px) {
-          .category-expanded-products { grid-template-columns: 1fr !important; gap: 16px !important; }
+        @media (max-width: 767px) {
+          .category-expanded-products, .product-grid {
+            grid-template-columns: repeat(2, 1fr);
+            gap: 10px;
+          }
         }
 
         .category-expanded-header {
@@ -2372,12 +2560,57 @@ function App() {
           flex-direction: column;
         }
 
+        .hbh-image-box {
+          position: relative;
+          cursor: pointer;
+        }
+
+        /* The details sheet/lightbox trigger box: the whole photo, never
+           cropped, with a softly blurred copy of itself filling the
+           background (so letterboxing reads as intentional, not empty)
+           behind the real photo at object-fit: contain. */
+        .product-image-box {
+          aspect-ratio: 4 / 5;
+          overflow: hidden;
+          background-color: #FADADD;
+        }
+
+        /* The shop-card thumbnail: fills its box completely (no blurred
+           sides) at a fixed 3:4 portrait shape, matching a typical phone
+           camera photo. Which part of the photo shows is the saved
+           image_positions focus point (see .product-img-cover below). */
+        .product-image-box-card {
+          aspect-ratio: 3 / 4;
+        }
+
+        .product-image-blur-bg {
+          position: absolute;
+          inset: 0;
+          background-size: cover;
+          background-position: center;
+          filter: blur(18px) brightness(0.92);
+          transform: scale(1.15);
+        }
+
+        .product-img {
+          position: relative;
+          width: 100%;
+          height: 100%;
+          object-fit: contain;
+          display: block;
+          transition: transform 0.3s ease;
+        }
+
+        .product-img-cover {
+          object-fit: cover;
+        }
+
         .product-card:hover .product-img {
-          transform: scale(1.04);
+          transform: scale(1.03);
         }
 
         .product-image-placeholder {
-          height: 240px;
+          aspect-ratio: 4 / 5;
           background-color: #FADADD;
           display: flex;
           align-items: center;
@@ -2385,6 +2618,10 @@ function App() {
           color: #C47A8A;
           font-size: 13px;
           font-style: italic;
+        }
+
+        .product-image-placeholder-card {
+          aspect-ratio: 3 / 4;
         }
 
         .product-badge {
@@ -2434,6 +2671,60 @@ function App() {
           padding: 4px 10px;
           border-radius: 20px;
           z-index: 1;
+        }
+
+        /* Compact card body - badge, name, one-line subtitle, price and a
+           single button only; everything else (full description, option
+           pickers, availability detail) lives in the product details
+           sheet instead, reusing this exact same markup there. */
+        .product-card-compact-body {
+          padding: 14px 16px 16px 16px;
+          flex: 1;
+          display: flex;
+          flex-direction: column;
+          cursor: pointer;
+        }
+
+        .product-name-compact {
+          font-family: 'Cormorant Garamond', serif;
+          font-weight: 700;
+          font-size: 17px;
+          color: #2C2C2C;
+          line-height: 1.25;
+          margin-bottom: 4px;
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
+        }
+
+        .product-subtitle-compact {
+          font-size: 11px;
+          color: #C4A0A8;
+          letter-spacing: 0.3px;
+          font-style: italic;
+          text-transform: uppercase;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          margin-bottom: 8px;
+        }
+
+        .product-price-compact {
+          font-size: 17px;
+          font-weight: 700;
+          color: #C47A8A;
+          margin-bottom: 12px;
+          flex: 1;
+        }
+
+        @media (max-width: 767px) {
+          .product-card-compact-body { padding: 10px 12px 12px 12px; }
+          .product-name-compact { font-size: 14px; margin-bottom: 3px; }
+          .product-subtitle-compact { font-size: 10px; margin-bottom: 6px; }
+          .product-price-compact { font-size: 14px; margin-bottom: 8px; }
+          .product-badge { font-size: 10px; padding: 2px 8px; margin-bottom: 6px; }
+          .btn-add-cart { padding: 9px; font-size: 11px; }
         }
 
         .option-select {
@@ -2609,10 +2900,6 @@ function App() {
           }
         }
 
-        @media (max-width: 768px) {
-          .product-grid { grid-template-columns: repeat(2, 1fr) !important; }
-        }
-
         /* Contact */
         #contact {
           padding: 72px 24px;
@@ -2705,7 +2992,6 @@ function App() {
           .hero-btn { width: 100% !important; max-width: 280px !important; }
 
           /* Products */
-          .product-grid { grid-template-columns: repeat(2, 1fr) !important; gap: 12px !important; }
           .products-section { padding: 60px 16px !important; }
           .product-card-body { padding: 12px 14px 14px 14px !important; }
           .product-name { margin-bottom: 4px !important; }
@@ -3002,7 +3288,7 @@ function App() {
           // rather than an empty section.
           if (shopCategories.length === 0) {
             return products.length === 0 ? null : (
-              <div className="product-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '24px', textAlign: 'left', alignItems: 'start' }}>
+              <div className="product-grid">
                 {products.map(product => renderProductCard(product))}
               </div>
             )
@@ -3740,10 +4026,16 @@ function App() {
         {backendStatus !== 'ready' ? renderBackendStatus() : (
         <div className="gallery-grid">
           {galleryImages.length > 0 ? (
-            galleryImages.map((img) => (
+            galleryImages.map((img, i) => (
               <div
                 key={img.filename}
-                style={{ borderRadius: '10px', overflow: 'hidden', marginBottom: '12px', breakInside: 'avoid' }}
+                className="hbh-image-box"
+                role="button"
+                tabIndex={0}
+                aria-label={`View full ${img.type === 'video' ? 'video' : 'image'} ${i + 1} of ${galleryImages.length}`}
+                style={{ borderRadius: '10px', overflow: 'hidden', marginBottom: '12px', breakInside: 'avoid', position: 'relative', cursor: 'pointer' }}
+                onClick={() => openLightbox(galleryImages.map(g => ({ type: g.type, url: mediaUrl(g.url), alt: 'Lash work' })), i)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLightbox(galleryImages.map(g => ({ type: g.type, url: mediaUrl(g.url), alt: 'Lash work' })), i) } }}
               >
                 {img.type === 'video' ? (
                   <video
@@ -3758,9 +4050,11 @@ function App() {
                   <img
                     src={mediaUrl(img.url)}
                     alt="Lash work"
+                    loading="lazy"
                     style={{ width: '100%', height: '220px', objectFit: 'cover', display: 'block' }}
                   />
                 )}
+                <ExpandHint />
               </div>
             ))
           ) : (
@@ -4840,6 +5134,14 @@ function App() {
           </div>
         )
       })()}
+
+      {lightbox && (
+        <Lightbox
+          items={lightbox.items}
+          startIndex={lightbox.index}
+          onClose={() => setLightbox(null)}
+        />
+      )}
     </div>
   )
 }

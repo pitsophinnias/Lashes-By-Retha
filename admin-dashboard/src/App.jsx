@@ -5005,14 +5005,14 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                         className="admin-card"
                         style={{ background: highlightedProductId === p.id ? '#FADADD' : (p.id % 2 === 0 ? '#F7EEF0' : '#F5F2F8'), transition: highlightedProductId === p.id ? 'none' : 'background 1.8s ease-out' }}
                       >
-                        <div className="card-img" style={{ overflow: 'hidden' }}>
+                        <div className="card-img" style={{ overflow: 'hidden', width: '90px', height: '120px' }}>
                           {productImages[p.id] ? (
                             <img
                               src={`${mediaUrl(productImages[p.id])}?t=${Date.now()}`}
                               alt={p.name}
                               style={{
-                                width: '88px',
-                                height: '88px',
+                                width: '90px',
+                                height: '120px',
                                 borderRadius: '10px',
                                 objectFit: 'cover',
                                 objectPosition: productPositions[p.id]
@@ -5069,6 +5069,9 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                             accept="image/*"
                             onChange={(e) => handleUpload('products', p.id, e.target.files[0])}
                           />
+                          <div style={{ fontSize: '11px', color: '#9A8A8E', textAlign: 'right', maxWidth: '150px', lineHeight: 1.4 }}>
+                            Best size: 1080 x 1440 (portrait). Photos taken on a phone fit well.
+                          </div>
                           {productImages[p.id] && (
                             <button className="delete-btn" onClick={() => removeProductImage(p)}>Remove Image</button>
                           )}
@@ -5107,14 +5110,14 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                         className="admin-card"
                         style={{ background: index % 2 === 0 ? '#F7EEF0' : '#F5F2F8' }}
                       >
-                        <div className="card-img" style={{ overflow: 'hidden' }}>
+                        <div className="card-img" style={{ overflow: 'hidden', width: '90px', height: '120px' }}>
                           {classImages[c.id] ? (
                             <img
                               src={`${mediaUrl(classImages[c.id])}?t=${Date.now()}`}
                               alt={c.name}
                               style={{
-                                width: '88px',
-                                height: '88px',
+                                width: '90px',
+                                height: '120px',
                                 borderRadius: '10px',
                                 objectFit: 'cover',
                                 objectPosition: classPositions[c.id]
@@ -5169,6 +5172,9 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                             accept="image/*"
                             onChange={(e) => handleUpload('classes', c.id, e.target.files[0])}
                           />
+                          <div style={{ fontSize: '11px', color: '#9A8A8E', lineHeight: 1.4, maxWidth: '150px' }}>
+                            Best size: 1080 x 1440 (portrait). Photos taken on a phone fit well.
+                          </div>
                           {classImages[c.id] && (
                             <button className="delete-btn" onClick={() => removeClassImage(c)}>Remove Image</button>
                           )}

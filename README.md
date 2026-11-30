@@ -10,6 +10,8 @@ Sections: Product marketplace, Beauty class enrolment, Setmore API integration (
 2. cd admin-dashboard && npm install && npm run dev — http://localhost:5274
 3. cd customer-site && npm install && npm run dev — http://localhost:5273
 
+Tests: `npm test` in backend (against TEST_DATABASE_URL, see below); `npm test` in customer-site (Vitest + Testing Library - the image viewer, the product details sheet and Quick Add panel, the card's button/pre-order logic, and the overlay-nesting/back-button behaviour between them).
+
 ## Environment variables
 
 ### backend
@@ -100,6 +102,22 @@ The sysadmin dashboard's **Security** page (`/sysadmin/security`, sysadmin only)
 Alerts (20+ failed logins in 15 min, a username lockout, the same IP hitting rate limits 5+ times in an hour, any payment hash/signature/site-code mismatch, 10+ server errors in 15 min, an overdue backup, an SSL certificate with under 14 days left, or disk over 85% used) create a sysadmin notification and badge the Security nav item, and never repeat the same alert more than once an hour. Phone numbers are always masked in events (e.g. `082***5399`) - never a password, token or full card/bank detail.
 
 On the server, `authenticate` re-checks the user is still active on every request (a deactivated staff member is locked out on their very next request, not at their next login), and `JWT_SECRET` is required to be at least 32 characters in production (enforced at startup). Set `HOST=127.0.0.1` in production so the API is only reachable through Nginx.
+
+## Product photos, the compact grid and the image viewer
+
+Product and gallery images are tappable on the customer site: tapping one opens it full screen (a lightbox) over a dark backdrop, scaled to fit with nothing cut off. With more than one image (the gallery), swipe on mobile or use the arrow keys/on-screen arrows on desktop, with a "2 of 5"-style counter; gallery videos open in the same viewer with playback controls. Close with the X, the backdrop, Esc, or the phone's back button (closing is wired through the browser's own history so Back closes the viewer instead of leaving the page).
+
+Product card photos fill their box completely (`object-fit: cover`, fixed 3:4 portrait shape - matches a typical phone camera photo) using the saved `image_positions` focus point to decide which part shows, defaulting to dead centre if none is saved. The details sheet and the lightbox still show the whole, uncropped photo via `object-fit: contain` with a softly blurred copy of itself behind it so the letterboxing reads as deliberate. The shop grid (and the pre-order products and flat fallback grids - all three share the same CSS) is 2 cards per row on phones, 3 from tablet width (768px) up, 4 from desktop width (1100px) up.
+
+Each card itself is compact - just a badge, the name, a one-line subtitle (the product's "short details" field) and the price, with a single button: "Add to Cart" for a product with no options, a disabled "Sold Out" once every option (or the product itself) is out of stock, or "Quick Add" for a product with length/curl or custom options. Cards in the same row line up to the same height either way, price and button pinned to the bottom.
+
+Tapping "Quick Add" slides a frosted-glass panel up over just the card's photo (not the whole card) - a blurred, semi-transparent rose-dark tint (`backdrop-filter`, with a solid fallback tint for browsers that don't support it) so the photo still shows through - with each option group (e.g. "Length (mm)", then "Curl") as a small white heading and a 4-column grid of tappable chips: semi-transparent white with dark text, filled rose with white text when selected, faded and struck through when sold out, reusing the exact same per-option stock/availability logic as everywhere else. Only one card's panel is ever open at a time. While it's open the card's button becomes a disabled "Add to Cart" until every group has a choice, and the price above updates immediately to match (same `pricing`/`activeOption` used everywhere else). Adding to cart from the panel shows "Added" briefly, closes the panel and shows the normal cart feedback. A product with no options just adds straight to cart with no panel.
+
+Tapping anywhere else on a card (the name, empty space) opens the **product details sheet** instead - a bottom sheet on phones, a centred modal on desktop - showing the full description, spec text, and the same option pickers in their original (non-chip) form, for a customer who wants to read everything rather than quick-add. Tapping the photo always opens the lightbox. The sheet closes the same four ways as the lightbox; opening the lightbox from inside the sheet (tapping its photo) nests correctly - Back closes the lightbox first, then the sheet.
+
+**Pre-order vs Sold Out** - a product shows the Pre-order card and button (never "Sold Out") whenever its `preorder_enabled` flag is set, regardless of its own stock_quantity; "Sold Out" only ever shows once that flag is off and stock (or every option) is gone. This is a data/admin setting, not something the card decides for itself - see the Pre-orders page.
+
+**Image positions** - the admin's position-adjustment control (the up/down/left/right arrows under a product or course image, backed by the `image_positions` table) chooses which part of the photo stays visible once it's cropped. It's back in effect for product cards (the admin's preview is now the same 3:4 shape as the customer card, so what the owner sees there matches the shop exactly). It's still inert for class/course images on the customer site itself, since that site has never displayed those - the admin control stays there regardless, in case that changes. Wherever a product or course image is uploaded, the admin shows a small hint: "Best size: 1080 x 1440 (portrait). Photos taken on a phone fit well."
 
 ## Sales and deleting products
 
