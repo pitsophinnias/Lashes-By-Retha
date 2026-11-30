@@ -1,6 +1,21 @@
-import { getCardButtonState, isAllOptionsSoldOut, showsPreorderCard } from './productCard.js'
+import { getCardButtonState, isAllOptionsSoldOut, showsPreorderCard, cardObjectPosition } from './productCard.js'
 
 const option = (overrides) => ({ isActive: true, stockQuantity: 5, ...overrides })
+
+describe('cardObjectPosition', () => {
+  test('uses the saved image_positions focus point when there is one', () => {
+    expect(cardObjectPosition({ x: 20, y: 80 })).toBe('20% 80%')
+  })
+
+  test('defaults to dead centre when no position has been saved', () => {
+    expect(cardObjectPosition(null)).toBe('50% 50%')
+    expect(cardObjectPosition(undefined)).toBe('50% 50%')
+  })
+
+  test('still works for a 0% edge position (not falsy-but-meaningful)', () => {
+    expect(cardObjectPosition({ x: 0, y: 0 })).toBe('0% 0%')
+  })
+})
 
 describe('isAllOptionsSoldOut', () => {
   test('false when at least one option is active and in stock', () => {

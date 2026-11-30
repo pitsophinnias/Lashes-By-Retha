@@ -10,6 +10,14 @@ export function isAllOptionsSoldOut(options) {
   return options.length > 0 && options.every((o) => !o.isActive || o.stockQuantity <= 0)
 }
 
+// The shop card's photo fills its box with object-fit: cover (no blurred
+// sides), so which part of the photo is visible depends on the saved
+// image_positions focus point - { x, y } percentages from the admin's
+// up/down/left/right control - or dead centre if nothing's been saved.
+export function cardObjectPosition(position) {
+  return position ? `${position.x}% ${position.y}%` : '50% 50%'
+}
+
 // A product available for pre-order always shows the Pre-order card and
 // its "Pre-order" button instead of the compact Add to Cart/Quick Add/
 // Sold Out one, regardless of its own stock_quantity - preorder_enabled

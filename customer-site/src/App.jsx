@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import Lightbox, { ExpandHint } from './Lightbox.jsx'
 import ProductSheet from './ProductSheet.jsx'
 import QuickAddPanel from './QuickAddPanel.jsx'
-import { getCardButtonState, showsPreorderCard } from './productCard.js'
+import { getCardButtonState, showsPreorderCard, cardObjectPosition } from './productCard.js'
 
 const CLASSES = [
   {
@@ -740,6 +740,7 @@ function App() {
   // Chosen custom option (e.g. shade) id, keyed by product id.
   const [selectedCustomOptionId, setSelectedCustomOptionId] = useState({})
   const [productImages, setProductImages] = useState({})
+  const [productPositions, setProductPositions] = useState({})
   const [galleryImages, setGalleryImages] = useState([])
   const [categories, setCategories] = useState([])
   const [productCategories, setProductCategories] = useState({})
@@ -1089,16 +1090,21 @@ function App() {
     return () => clearTimeout(timer)
   }, [preorderResult, preorderPendingPollCount])
 
-  // Product images depend on the product list having loaded. Positions
-  // (image_positions) are no longer fetched here - product cards show the
-  // whole photo via object-fit: contain now, so there's nothing left for a
-  // crop-focus position to do on this site; see the README note on it.
+  // Product images and positions depend on the product list having
+  // loaded. Card photos crop with object-fit: cover again (the client
+  // didn't like the blurred-sides look), so the saved image_positions
+  // focus point is back in use there - see the README note on it.
   useEffect(() => {
     products.forEach(async p => {
       try {
         const res = await fetch(`${API}/api/upload/products/${p.id}`)
         const data = await res.json()
         if (data && data.url) setProductImages(prev => ({ ...prev, [p.id]: data.url }))
+      } catch {}
+      try {
+        const posRes = await fetch(`${API}/api/position/products/${p.id}`)
+        const posData = await posRes.json()
+        if (posData && posData.position) setProductPositions(prev => ({ ...prev, [p.id]: posData.position }))
       } catch {}
     })
   }, [products])
@@ -1649,7 +1655,7 @@ function App() {
   const renderPreorderCard = (product) => (
     <div className="product-card" key={product.id}>
       <div
-        className="product-image-box hbh-image-box"
+        className="product-image-box product-image-box-card hbh-image-box"
         role={productImages[product.id] ? 'button' : undefined}
         tabIndex={productImages[product.id] ? 0 : undefined}
         aria-label={productImages[product.id] ? `View full image of ${product.name}` : undefined}
@@ -1658,17 +1664,17 @@ function App() {
       >
         {productImages[product.id] ? (
           <>
-            <div className="product-image-blur-bg" style={{ backgroundImage: `url(${mediaUrl(productImages[product.id])})` }} aria-hidden="true" />
             <img
-              className="product-img"
+              className="product-img product-img-cover"
               src={mediaUrl(productImages[product.id])}
               alt={product.name}
               loading="lazy"
+              style={{ objectPosition: cardObjectPosition(productPositions[product.id]) }}
             />
             <ExpandHint />
           </>
         ) : (
-          <div className="product-image-placeholder">Product Image</div>
+          <div className="product-image-placeholder product-image-placeholder-card">Product Image</div>
         )}
         {product.onSale && <span className="sale-badge">SAVE R {product.saveAmount.toFixed(2)}</span>}
       </div>
@@ -1926,44 +1932,56 @@ function App() {
     // card-wide "open the sheet" click handler to not trigger too) and
     // false inside the sheet (nothing above it to avoid triggering).
     // overlay (card only) is the Quick Add panel, covering just this box.
-    const renderImageBox = (stopPropagate, overlay) => (
-      <div
-        className="product-image-box hbh-image-box"
-        role={productImages[product.id] ? 'button' : undefined}
-        tabIndex={productImages[product.id] ? 0 : undefined}
-        aria-label={productImages[product.id] ? `View full image of ${product.name}` : undefined}
-        onClick={(e) => {
-          if (stopPropagate) e.stopPropagation()
-          if (productImages[product.id]) openLightbox([{ type: 'image', url: mediaUrl(productImages[product.id]), alt: product.name }])
-        }}
-        onKeyDown={(e) => {
-          if (productImages[product.id] && (e.key === 'Enter' || e.key === ' ')) {
-            e.preventDefault()
+    // variant 'card': fills its 3:4 box with object-fit: cover, using the
+    // product's saved image_positions focus point - matches the shop
+    // grid's thumbnail. variant 'sheet' (default): the full, uncropped
+    // photo via object-fit: contain with a blurred copy of itself behind
+    // it, so letterboxing reads as deliberate rather than empty space.
+    const renderImageBox = (stopPropagate, overlay, variant = 'sheet') => {
+      const isCard = variant === 'card'
+      const objectPosition = cardObjectPosition(productPositions[product.id])
+      return (
+        <div
+          className={`product-image-box${isCard ? ' product-image-box-card' : ''} hbh-image-box`}
+          role={productImages[product.id] ? 'button' : undefined}
+          tabIndex={productImages[product.id] ? 0 : undefined}
+          aria-label={productImages[product.id] ? `View full image of ${product.name}` : undefined}
+          onClick={(e) => {
             if (stopPropagate) e.stopPropagation()
-            openLightbox([{ type: 'image', url: mediaUrl(productImages[product.id]), alt: product.name }])
-          }
-        }}
-      >
-        {productImages[product.id] ? (
-          <>
-            <div className="product-image-blur-bg" style={{ backgroundImage: `url(${mediaUrl(productImages[product.id])})` }} aria-hidden="true" />
-            <img
-              className="product-img"
-              src={mediaUrl(productImages[product.id])}
-              alt={product.name}
-              loading="lazy"
-            />
-            <ExpandHint />
-          </>
-        ) : (
-          <div className="product-image-placeholder">Product Image</div>
-        )}
-        {showingFromPrice
-          ? anyOptionOnSale && <span className="sale-badge">SALE</span>
-          : pricing.onSale && <span className="sale-badge">SAVE R {pricing.saveAmount.toFixed(2)}</span>}
-        {overlay}
-      </div>
-    )
+            if (productImages[product.id]) openLightbox([{ type: 'image', url: mediaUrl(productImages[product.id]), alt: product.name }])
+          }}
+          onKeyDown={(e) => {
+            if (productImages[product.id] && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault()
+              if (stopPropagate) e.stopPropagation()
+              openLightbox([{ type: 'image', url: mediaUrl(productImages[product.id]), alt: product.name }])
+            }
+          }}
+        >
+          {productImages[product.id] ? (
+            <>
+              {!isCard && (
+                <div className="product-image-blur-bg" style={{ backgroundImage: `url(${mediaUrl(productImages[product.id])})` }} aria-hidden="true" />
+              )}
+              <img
+                className={isCard ? 'product-img product-img-cover' : 'product-img'}
+                src={mediaUrl(productImages[product.id])}
+                alt={product.name}
+                loading="lazy"
+                style={isCard ? { objectPosition } : undefined}
+              />
+              <ExpandHint />
+            </>
+          ) : (
+            <div className={`product-image-placeholder${isCard ? ' product-image-placeholder-card' : ''}`}>Product Image</div>
+          )}
+          {showingFromPrice
+            ? anyOptionOnSale && <span className="sale-badge">SALE</span>
+            : pricing.onSale && <span className="sale-badge">SAVE R {pricing.saveAmount.toFixed(2)}</span>}
+          {overlay}
+        </div>
+      )
+    }
 
     const priceDisplay = (className) => (
       showingFromPrice ? (
@@ -1985,7 +2003,7 @@ function App() {
       <div className="product-card" key={product.id} onClick={openSheet}>
         {renderImageBox(true, quickAddOpen && (
           <QuickAddPanel groups={quickAddGroups} onSelectChip={handleQuickAddChipSelect} onClose={(e) => { e.stopPropagation(); closeQuickAdd() }} />
-        ))}
+        ), 'card')}
         <div className="product-card-compact-body">
           {product.badge && <span className="product-badge">{product.badge}</span>}
           <h3 className="product-name-compact">{product.name}</h3>
@@ -2542,19 +2560,27 @@ function App() {
           flex-direction: column;
         }
 
-        /* Shows the whole photo, never cropped: a fixed-ratio box with a
-           softly blurred copy of the same image filling the background
-           (so letterboxing reads as intentional, not empty), the real
-           photo sitting on top at object-fit: contain. */
         .hbh-image-box {
           position: relative;
           cursor: pointer;
         }
 
+        /* The details sheet/lightbox trigger box: the whole photo, never
+           cropped, with a softly blurred copy of itself filling the
+           background (so letterboxing reads as intentional, not empty)
+           behind the real photo at object-fit: contain. */
         .product-image-box {
           aspect-ratio: 4 / 5;
           overflow: hidden;
           background-color: #FADADD;
+        }
+
+        /* The shop-card thumbnail: fills its box completely (no blurred
+           sides) at a fixed 3:4 portrait shape, matching a typical phone
+           camera photo. Which part of the photo shows is the saved
+           image_positions focus point (see .product-img-cover below). */
+        .product-image-box-card {
+          aspect-ratio: 3 / 4;
         }
 
         .product-image-blur-bg {
@@ -2575,6 +2601,10 @@ function App() {
           transition: transform 0.3s ease;
         }
 
+        .product-img-cover {
+          object-fit: cover;
+        }
+
         .product-card:hover .product-img {
           transform: scale(1.03);
         }
@@ -2590,14 +2620,8 @@ function App() {
           font-style: italic;
         }
 
-        @media (max-width: 768px) {
-          /* Cards are already full-width in a single column below (see
-             .category-expanded-products and .product-grid) - a taller
-             ratio on top of that makes the photo itself the dominant
-             thing on the card, which is the whole point on a phone. */
-          .product-image-box, .product-image-placeholder {
-            aspect-ratio: 3 / 4;
-          }
+        .product-image-placeholder-card {
+          aspect-ratio: 3 / 4;
         }
 
         .product-badge {

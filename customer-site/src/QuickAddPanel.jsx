@@ -37,9 +37,9 @@ export default function QuickAddPanel({ groups, onSelectChip, onClose }) {
                   aria-label={`${group.heading}: ${chip.label}${chip.disabled ? ' (sold out)' : ''}`}
                   onClick={() => onSelectChip(group.id, chip.key)}
                   style={{
-                    border: `1px solid ${chip.selected ? '#C47A8A' : '#F5DDE2'}`,
-                    background: chip.selected ? '#C47A8A' : '#FFFFFF',
-                    color: chip.disabled ? '#C8B8BC' : chip.selected ? '#FFFFFF' : '#2C2C2C',
+                    border: `1px solid ${chip.selected ? '#C47A8A' : 'rgba(255, 255, 255, 0.6)'}`,
+                    background: chip.selected ? '#C47A8A' : 'rgba(255, 255, 255, 0.85)',
+                    color: chip.disabled ? '#9A8A92' : chip.selected ? '#FFFFFF' : '#2C2C2C',
                     textDecoration: chip.disabled ? 'line-through' : 'none',
                     opacity: chip.disabled ? 0.55 : 1,
                     cursor: chip.disabled ? 'not-allowed' : 'pointer',
@@ -58,10 +58,21 @@ export default function QuickAddPanel({ groups, onSelectChip, onClose }) {
           position: absolute;
           inset: 0;
           z-index: 5;
-          background: #FFFAF8;
+          /* Frosted glass over the photo: a soft rose-dark tint plus a
+             background blur, so the photo still shows through. The tint
+             alone (no blur support - older Android/desktop browsers) is
+             dark enough on its own to keep white text/chips readable. */
+          background: rgba(40, 20, 28, 0.35);
+          -webkit-backdrop-filter: blur(12px);
+          backdrop-filter: blur(12px);
           display: flex;
           flex-direction: column;
           animation: quick-add-slide-up 0.2s ease-out;
+        }
+        @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+          .quick-add-panel {
+            background: rgba(30, 16, 22, 0.78);
+          }
         }
         @keyframes quick-add-slide-up {
           from { transform: translateY(100%); }
@@ -75,16 +86,17 @@ export default function QuickAddPanel({ groups, onSelectChip, onClose }) {
           height: 22px;
           border-radius: 50%;
           border: none;
-          background: rgba(44, 26, 32, 0.08);
-          color: #2C2C2C;
+          background: #FFFFFF;
+          color: #2C1A20;
           display: flex;
           align-items: center;
           justify-content: center;
           cursor: pointer;
           z-index: 1;
+          box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
         }
         .quick-add-close:hover {
-          background: rgba(44, 26, 32, 0.16);
+          background: #F7EEF0;
         }
         .quick-add-scroll {
           flex: 1;
@@ -100,7 +112,8 @@ export default function QuickAddPanel({ groups, onSelectChip, onClose }) {
         .quick-add-heading {
           font-size: 10px;
           font-weight: 700;
-          color: #7A6670;
+          color: #FFFFFF;
+          text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
           text-transform: uppercase;
           letter-spacing: 0.4px;
           margin-bottom: 4px;
