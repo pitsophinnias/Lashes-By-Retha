@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import Lightbox, { ExpandHint } from './Lightbox.jsx'
 import ProductSheet from './ProductSheet.jsx'
-import { getCardButtonState } from './productCard.js'
+import QuickAddPanel from './QuickAddPanel.jsx'
+import { getCardButtonState, showsPreorderCard } from './productCard.js'
 
 const CLASSES = [
   {
@@ -758,6 +759,25 @@ function App() {
   // Product id whose full-details sheet is open, or null. Only ever one
   // open at a time, same idea as the lightbox above.
   const [detailsSheetProductId, setDetailsSheetProductId] = useState(null)
+  // Product id whose Quick Add panel (slides up over the card's photo) is
+  // open, or null - also only ever one at a time. Opening either this or
+  // the details sheet for any product closes the other.
+  const [quickAddProductId, setQuickAddProductId] = useState(null)
+  // Briefly shows "Added" on a card's button right after adding to cart
+  // from the Quick Add panel, before it reverts to its normal label.
+  const [justAddedProductId, setJustAddedProductId] = useState(null)
+
+  // Esc closes the Quick Add panel on desktop - has to live here, not
+  // inside renderProductCard, since that's a plain function called once
+  // per product while rendering, not a component of its own (hooks can't
+  // live there).
+  useEffect(() => {
+    if (!quickAddProductId) return
+    const onKeyDown = (e) => { if (e.key === 'Escape') setQuickAddProductId(null) }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [quickAddProductId])
+
   const [expandedClassId, setExpandedClassId] = useState(null)
   // 'checking' while we wait for a sleeping backend to wake up, 'ready' once
   // it responds, 'unreachable' once it fails to respond within the timeout.
@@ -1687,7 +1707,7 @@ function App() {
   )
 
   const renderProductCard = (product) => {
-    if (product.preorderEnabled) return renderPreorderCard(product)
+    if (showsPreorderCard(product)) return renderPreorderCard(product)
     const hasOptions = product.options && product.options.length > 0
     const hasCustomOptions = !hasOptions && product.hasCustomOptions && product.customOptions && product.customOptions.length > 0
     const selectedCustomOption = hasCustomOptions
@@ -1828,16 +1848,76 @@ function App() {
 
     // Compact card: no options shown here at all, just enough to decide
     // what to tap - see productCard.js for the sold-out/button logic.
+    const quickAddOpen = quickAddProductId === product.id
     const cardButton = getCardButtonState({
       hasOptions, hasCustomOptions,
       options: product.options, customOptions: product.customOptions,
       stockQuantity: product.stockQuantity,
+      quickAddOpen, choiceComplete,
     })
-    const openSheet = () => setDetailsSheetProductId(product.id)
+    const justAdded = justAddedProductId === product.id
+    const openSheet = () => { setQuickAddProductId(null); setDetailsSheetProductId(product.id) }
+    const openQuickAdd = () => { setDetailsSheetProductId(null); setQuickAddProductId(product.id) }
+    const closeQuickAdd = () => setQuickAddProductId(null)
+    const addFromQuickAdd = () => {
+      handleAdd()
+      setQuickAddProductId(null)
+      setJustAddedProductId(product.id)
+      setTimeout(() => setJustAddedProductId((current) => (current === product.id ? null : current)), 1200)
+    }
     const handleCardButtonClick = (e) => {
       e.stopPropagation()
-      if (cardButton.opensSheet) openSheet()
-      else if (cardButton.addsDirectly) handleAdd()
+      if (cardButton.action === 'openQuickAdd') openQuickAdd()
+      else if (cardButton.action === 'add') {
+        if (quickAddOpen) { if (!cardButton.disabled) addFromQuickAdd() }
+        else handleAdd()
+      }
+    }
+
+    // Quick Add panel content, in the same generic { id, heading, chips }
+    // shape regardless of whether this product uses length/curl options
+    // or named custom options - built from the exact same
+    // lengths/curls/lengthDisabledForCurl/curlDisabled/selectedCustomOption
+    // data the details sheet's own pickers use just below, never a second
+    // copy of the availability rules.
+    const quickAddGroups = hasOptions
+      ? [
+          {
+            id: 'length',
+            heading: 'Length (mm)',
+            chips: lengths.map((len) => ({
+              key: String(len), label: String(len),
+              selected: sel.lengthMm === len, disabled: lengthDisabledForCurl(len),
+            })),
+          },
+          ...(showCurlPicker ? [{
+            id: 'curl',
+            heading: 'Curl',
+            chips: curls.map((curl) => ({
+              key: curl, label: curl,
+              selected: sel.curl === curl, disabled: curlDisabled(curl),
+            })),
+          }] : []),
+        ]
+      : hasCustomOptions
+      ? [{
+          id: 'custom',
+          heading: product.optionLabel,
+          chips: product.customOptions.map((o) => ({
+            key: String(o.id), label: o.name,
+            selected: selectedCustomOptionId[product.id] === o.id,
+            disabled: !o.isActive || o.stockQuantity <= 0,
+          })),
+        }]
+      : []
+
+    const handleQuickAddChipSelect = (groupId, key) => {
+      if (groupId === 'length') pickLength(Number(key))
+      else if (groupId === 'curl') pickCurl(key)
+      else if (groupId === 'custom') {
+        const id = Number(key)
+        setSelectedCustomOptionId((prev) => ({ ...prev, [product.id]: prev[product.id] === id ? null : id }))
+      }
     }
 
     // Shared by the compact card and the details sheet below, so the
@@ -1845,7 +1925,8 @@ function App() {
     // place. stopPropagate is true on the card (which has its own
     // card-wide "open the sheet" click handler to not trigger too) and
     // false inside the sheet (nothing above it to avoid triggering).
-    const renderImageBox = (stopPropagate) => (
+    // overlay (card only) is the Quick Add panel, covering just this box.
+    const renderImageBox = (stopPropagate, overlay) => (
       <div
         className="product-image-box hbh-image-box"
         role={productImages[product.id] ? 'button' : undefined}
@@ -1880,6 +1961,7 @@ function App() {
         {showingFromPrice
           ? anyOptionOnSale && <span className="sale-badge">SALE</span>
           : pricing.onSale && <span className="sale-badge">SAVE R {pricing.saveAmount.toFixed(2)}</span>}
+        {overlay}
       </div>
     )
 
@@ -1901,7 +1983,9 @@ function App() {
     return (
       <>
       <div className="product-card" key={product.id} onClick={openSheet}>
-        {renderImageBox(true)}
+        {renderImageBox(true, quickAddOpen && (
+          <QuickAddPanel groups={quickAddGroups} onSelectChip={handleQuickAddChipSelect} onClose={(e) => { e.stopPropagation(); closeQuickAdd() }} />
+        ))}
         <div className="product-card-compact-body">
           {product.badge && <span className="product-badge">{product.badge}</span>}
           <h3 className="product-name-compact">{product.name}</h3>
@@ -1913,7 +1997,7 @@ function App() {
             disabled={cardButton.disabled}
             style={cardButton.disabled ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
           >
-            {cardButton.label}
+            {justAdded ? 'Added' : cardButton.label}
           </button>
         </div>
       </div>
@@ -2386,7 +2470,10 @@ function App() {
           display: grid;
           grid-template-columns: repeat(4, 1fr);
           gap: 24px;
-          align-items: start;
+          /* Default (stretch) on purpose - cards in the same row line up
+             to the same height (price/button pinned to the bottom via
+             .product-price-compact's own flex: 1) whether or not a card
+             has a badge above its name. */
           text-align: left;
         }
 

@@ -1,4 +1,4 @@
-import { getCardButtonState, isAllOptionsSoldOut } from './productCard.js'
+import { getCardButtonState, isAllOptionsSoldOut, showsPreorderCard } from './productCard.js'
 
 const option = (overrides) => ({ isActive: true, stockQuantity: 5, ...overrides })
 
@@ -25,24 +25,24 @@ describe('getCardButtonState', () => {
     const state = getCardButtonState({
       hasOptions: false, hasCustomOptions: false, options: [], customOptions: [], stockQuantity: 5,
     })
-    expect(state).toEqual({ label: 'Add to Cart', disabled: false, opensSheet: false, addsDirectly: true })
+    expect(state).toEqual({ label: 'Add to Cart', disabled: false, action: 'add' })
   })
 
   test('a product with no options and no stock shows a disabled "Sold Out"', () => {
     const state = getCardButtonState({
       hasOptions: false, hasCustomOptions: false, options: [], customOptions: [], stockQuantity: 0,
     })
-    expect(state).toEqual({ label: 'Sold Out', disabled: true, opensSheet: false, addsDirectly: false })
+    expect(state).toEqual({ label: 'Sold Out', disabled: true, action: 'none' })
   })
 
-  test('a product with length/curl options and at least one in stock shows "Choose Options" and opens the sheet', () => {
+  test('a product with length/curl options and at least one in stock shows "Quick Add"', () => {
     const state = getCardButtonState({
       hasOptions: true, hasCustomOptions: false,
       options: [option({ stockQuantity: 0 }), option()],
       customOptions: [],
       stockQuantity: 0, // irrelevant once there are options
     })
-    expect(state).toEqual({ label: 'Choose Options', disabled: false, opensSheet: true, addsDirectly: false })
+    expect(state).toEqual({ label: 'Quick Add', disabled: false, action: 'openQuickAdd' })
   })
 
   test('a product with custom options (shade, size) behaves the same way as length/curl options', () => {
@@ -52,16 +52,56 @@ describe('getCardButtonState', () => {
       customOptions: [option()],
       stockQuantity: 0,
     })
-    expect(state).toEqual({ label: 'Choose Options', disabled: false, opensSheet: true, addsDirectly: false })
+    expect(state).toEqual({ label: 'Quick Add', disabled: false, action: 'openQuickAdd' })
   })
 
-  test('a product with options but every one sold out shows a disabled "Sold Out", not "Choose Options"', () => {
+  test('a product with options but every one sold out shows a disabled "Sold Out", not "Quick Add"', () => {
     const state = getCardButtonState({
       hasOptions: true, hasCustomOptions: false,
       options: [option({ stockQuantity: 0 }), option({ isActive: false })],
       customOptions: [],
       stockQuantity: 999,
     })
-    expect(state).toEqual({ label: 'Sold Out', disabled: true, opensSheet: false, addsDirectly: false })
+    expect(state).toEqual({ label: 'Sold Out', disabled: true, action: 'none' })
+  })
+
+  test('while the Quick Add panel is open, the button becomes a disabled "Add to Cart" until the choice is complete', () => {
+    const base = {
+      hasOptions: true, hasCustomOptions: false,
+      options: [option()], customOptions: [], stockQuantity: 0, quickAddOpen: true,
+    }
+    expect(getCardButtonState({ ...base, choiceComplete: false })).toEqual({ label: 'Add to Cart', disabled: true, action: 'add' })
+    expect(getCardButtonState({ ...base, choiceComplete: true })).toEqual({ label: 'Add to Cart', disabled: false, action: 'add' })
+  })
+
+  test('the Quick Add panel being open never overrides a genuinely sold-out product', () => {
+    const state = getCardButtonState({
+      hasOptions: true, hasCustomOptions: false,
+      options: [option({ stockQuantity: 0 })], customOptions: [], stockQuantity: 0,
+      quickAddOpen: true, choiceComplete: true,
+    })
+    expect(state).toEqual({ label: 'Sold Out', disabled: true, action: 'none' })
+  })
+})
+
+describe('showsPreorderCard (Pre-order vs Sold Out)', () => {
+  test('a product marked available for pre-order shows the Pre-order card even with zero stock', () => {
+    expect(showsPreorderCard({ preorderEnabled: true, stockQuantity: 0 })).toBe(true)
+  })
+
+  test('a product not marked for pre-order falls through to the normal card (and "Sold Out" once out of stock)', () => {
+    expect(showsPreorderCard({ preorderEnabled: false, stockQuantity: 0 })).toBe(false)
+    // Confirms the two functions compose the way renderProductCard uses
+    // them: only once showsPreorderCard is false does getCardButtonState's
+    // "Sold Out" ever apply.
+    const product = { preorderEnabled: false, stockQuantity: 0 }
+    expect(showsPreorderCard(product)).toBe(false)
+    expect(getCardButtonState({
+      hasOptions: false, hasCustomOptions: false, options: [], customOptions: [], stockQuantity: product.stockQuantity,
+    })).toEqual({ label: 'Sold Out', disabled: true, action: 'none' })
+  })
+
+  test('pre-order status is independent of stock - a product can be marked for pre-order while still in stock', () => {
+    expect(showsPreorderCard({ preorderEnabled: true, stockQuantity: 25 })).toBe(true)
   })
 })
