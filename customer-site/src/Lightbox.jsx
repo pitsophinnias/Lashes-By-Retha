@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useHistoryClose, useBodyScrollLock } from './useOverlay.js'
+import SizedImage from './SizedImage.jsx'
 
 // Full-screen image/video viewer. items: [{ type: 'image' | 'video', url, alt }].
 // Handles its own history entry (so the phone's back button closes it
@@ -97,7 +98,7 @@ export default function Lightbox({ items, startIndex = 0, onClose }) {
           {current.type === 'video' ? (
             <video src={current.url} controls autoPlay playsInline className="hbh-lightbox-video" />
           ) : (
-            <img src={current.url} alt={current.alt || ''} className="hbh-lightbox-image" />
+            <SizedImage variant="large" src={current.url} alt={current.alt || ''} className="hbh-lightbox-image" loading="eager" />
           )}
         </div>
 

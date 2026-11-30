@@ -8,6 +8,8 @@
     "dev": "nodemon index.js",
     "migrate:cloudinary:dry": "node scripts/migrate-cloudinary-to-local.js --dry-run",
     "migrate:cloudinary": "node scripts/migrate-cloudinary-to-local.js",
+    "images:sizes:dry": "node scripts/generate-image-sizes.js --dry-run",
+    "images:sizes": "node scripts/generate-image-sizes.js",
     "pretest": "node test/check-test-db.js",
     "test": "node --test --test-force-exit --test-concurrency=1 --import ./test/setup.mjs \"test/**/*.test.js\""
   },
@@ -20,7 +22,8 @@
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.5.0",
-    "pg": "^8.12.0"
+    "pg": "^8.12.0",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "nodemon": "^3.1.4"

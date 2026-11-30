@@ -10,7 +10,7 @@ Sections: Product marketplace, Beauty class enrolment, Setmore API integration (
 2. cd admin-dashboard && npm install && npm run dev — http://localhost:5274
 3. cd customer-site && npm install && npm run dev — http://localhost:5273
 
-Tests: `npm test` in backend (against TEST_DATABASE_URL, see below); `npm test` in customer-site (Vitest + Testing Library - the image viewer, the product details sheet and Quick Add panel, the card's button/pre-order logic, and the overlay-nesting/back-button behaviour between them).
+Tests: `npm test` in backend (against TEST_DATABASE_URL, see below); `npm test` in customer-site (Vitest + Testing Library - the image viewer, the product details sheet and Quick Add panel, the card's button/pre-order logic, the overlay-nesting/back-button behaviour between them, and the SizedImage fallback behaviour).
 
 ## Environment variables
 
@@ -118,6 +118,31 @@ Tapping anywhere else on a card (the name, empty space) opens the **product deta
 **Pre-order vs Sold Out** - a product shows the Pre-order card and button (never "Sold Out") whenever its `preorder_enabled` flag is set, regardless of its own stock_quantity; "Sold Out" only ever shows once that flag is off and stock (or every option) is gone. This is a data/admin setting, not something the card decides for itself - see the Pre-orders page.
 
 **Image positions** - the admin's position-adjustment control (the up/down/left/right arrows under a product or course image, backed by the `image_positions` table) chooses which part of the photo stays visible once it's cropped. It's back in effect for product cards (the admin's preview is now the same 3:4 shape as the customer card, so what the owner sees there matches the shop exactly). It's still inert for class/course images on the customer site itself, since that site has never displayed those - the admin control stays there regardless, in case that changes. Wherever a product or course image is uploaded, the admin shows a small hint: "Best size: 1080 x 1440 (portrait). Photos taken on a phone fit well."
+
+## Image sizes
+
+Every uploaded image (products, classes/courses, categories, gallery, media library) gets two smaller WebP sizes generated alongside the original the moment it's uploaded, using `sharp`: a **card** size (max 600px wide, quality 78 - product/category/gallery grid tiles) and a **large** size (max 1600px on the longest side, quality 82 - the lightbox and the details sheet). Neither size is ever upscaled above the original's own dimensions. `sharp.concurrency(1)` keeps this to one image at a time, deliberately, since the server is a 2-core, 2GB VPS.
+
+**Rotation and metadata.** Every size (and the original itself) is re-oriented from its EXIF rotation tag first (`sharp().rotate()`), so a sideways phone photo comes out right-side-up everywhere. All metadata - EXIF, camera make/model, and critically any embedded GPS location - is stripped from the card, the large size, *and* the original on disk, since the one piece of a phone photo that must never reach a customer is where it was taken. The original is kept (re-saved in place, rotation-fixed and metadata-stripped) only so sizes can be regenerated later if the backfill logic ever changes - it is never served to a customer once its sizes exist.
+
+**Where sizes live.** There are no new database columns. A size's path/URL is always derived from the original's by a fixed naming convention (`backend/src/storage/imageSizes.js`): `.../abc123.jpg` → `.../abc123-card.webp` and `.../abc123-large.webp`, sitting right next to the original on disk. This was chosen over DB columns because the three places an image is referenced (`media`, `gallery_images`, `categories.image_url`) have different shapes - a column-based approach would mean three separate migrations and three separate places to keep in sync, for no benefit over a one-line string transform that works identically everywhere, including on URLs the frontend already has in hand. Deleting, replacing or removing an image (any of the routes under `backend/index.js` and `src/storage/local.js`'s `deleteByUrl`) always deletes both generated sizes along with the original - there's no separate cleanup step to forget.
+
+Animated GIFs are left alone entirely (no sizes generated, served as the original) - not used for product/gallery photography in this app, and animated GIF support in `sharp` adds real memory cost for no actual use here. If a file can't be processed (corrupt, unreadable, an unsupported format) the upload itself is rejected with a friendly error rather than saving a broken image.
+
+**What each page loads.** Product cards, category tiles and gallery tiles use the card size, with an `<img srcset>` of card (600w) + large (1600w) and a `sizes` attribute matching the grid's own breakpoints, so a high-density phone screen still looks sharp without downloading the large size unnecessarily. The lightbox and the product details sheet use the large size. The admin dashboard's product/image/gallery lists use the card size; the image position editor uses the large size. Every one of these goes through a small `SizedImage` component (`customer-site/src/SizedImage.jsx`, `admin-dashboard/src/SizedImage.jsx` - independently duplicated, not shared, since neither app has any shared-code tooling set up) that falls back to the original automatically (`onError`, dropping the `srcset`) if a generated size 404s - which only happens for an image uploaded before this feature existed and not yet caught up by the backfill script below. Category tiles are the one exception: they're a CSS `background-image`, which has no `onerror` equivalent, so an un-backfilled category would show blank until the backfill script runs - in practice a non-issue, since the deploy order below always runs the backfill before rebuilding the frontends. Every image box keeps its aspect ratio reserved via CSS, so nothing jumps around while an image loads.
+
+**Backfilling existing images.** `backend/scripts/generate-image-sizes.js` finds every image already referenced in the database (`media`, `gallery_images`, `categories.image_url`) that doesn't have sizes yet, and generates them (stripping the original's metadata too) - one at a time, same as a live upload. It's safe to run more than once: anything that already has its sizes on disk is skipped, so a second run only ever touches what's still missing.
+
+```
+npm run images:sizes:dry   # report only - generates nothing
+npm run images:sizes       # generates the missing sizes
+```
+
+Both print a summary (processed / already-had-sizes / not-local / GIFs skipped / failed, plus total download size before vs. after in MB for anything actually generated).
+
+**Gallery videos.** Gallery preview videos never download on page load (`preload="none"`) - they only start loading and autoplaying (muted) once scrolled into view (`IntersectionObserver`), and pause and stop loading again once scrolled back out (`customer-site/src/LazyVideo.jsx`). If the visitor's device has `prefers-reduced-motion` set, nothing autoplays at all - a play button appears instead. The lightbox's own video (opened on demand, not always on screen) is unaffected and still autoplays with controls as before.
+
+**Backups.** `backend/scripts/backup.sh` archives everything under `UPLOAD_DIR` as one directory already, so the generated `-card.webp`/`-large.webp` files are included automatically - no change was needed there.
 
 ## Sales and deleting products
 

@@ -131,15 +131,20 @@ const createCategory = async () => {
   return result.rows[0]
 }
 
-// Not a real JPEG/MP4 - the upload routes only check the declared
-// extension and mimetype, never the file's actual bytes, so arbitrary
-// content is fine for exercising that logic.
-const FAKE_IMAGE_BYTES = Buffer.from('fake-image-bytes')
+// A real (tiny, synthetic) JPEG - uploads now run through sharp to
+// generate card/large sizes, which needs bytes it can actually decode;
+// which extension/mimetype the request claims doesn't matter to sharp,
+// only the real content does. Generated once in before(). Videos are
+// never decoded server-side, so arbitrary bytes are still fine for those.
+let FAKE_IMAGE_BYTES
 const FAKE_VIDEO_BYTES = Buffer.from('fake-video-bytes')
 
 const uploadDirFor = (url) => path.join(TEST_UPLOAD_DIR, url.replace('/uploads/', ''))
 
 before(async () => {
+  const sharp = require('sharp')
+  FAKE_IMAGE_BYTES = await sharp({ create: { width: 40, height: 40, channels: 3, background: { r: 200, g: 120, b: 140 } } }).jpeg().toBuffer()
+
   api = require('../index')
   await waitForServer()
   pool = require('../db').pool

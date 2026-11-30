@@ -2,6 +2,9 @@ import React, { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import Lightbox, { ExpandHint } from './Lightbox.jsx'
 import ProductSheet from './ProductSheet.jsx'
+import SizedImage from './SizedImage.jsx'
+import LazyVideo from './LazyVideo.jsx'
+import { cardUrl } from './imageSizes.js'
 import QuickAddPanel from './QuickAddPanel.jsx'
 import { getCardButtonState, showsPreorderCard, cardObjectPosition } from './productCard.js'
 
@@ -1664,7 +1667,8 @@ function App() {
       >
         {productImages[product.id] ? (
           <>
-            <img
+            <SizedImage
+              variant="card"
               className="product-img product-img-cover"
               src={mediaUrl(productImages[product.id])}
               alt={product.name}
@@ -1961,9 +1965,10 @@ function App() {
           {productImages[product.id] ? (
             <>
               {!isCard && (
-                <div className="product-image-blur-bg" style={{ backgroundImage: `url(${mediaUrl(productImages[product.id])})` }} aria-hidden="true" />
+                <div className="product-image-blur-bg" style={{ backgroundImage: `url(${cardUrl(mediaUrl(productImages[product.id]))})` }} aria-hidden="true" />
               )}
-              <img
+              <SizedImage
+                variant={isCard ? 'card' : 'large'}
                 className={isCard ? 'product-img product-img-cover' : 'product-img'}
                 src={mediaUrl(productImages[product.id])}
                 alt={product.name}
@@ -3314,7 +3319,7 @@ function App() {
                     >
                       <div
                         className="category-card-image"
-                        style={coverImage ? { backgroundImage: `url(${mediaUrl(coverImage)})` } : undefined}
+                        style={coverImage ? { backgroundImage: `url(${cardUrl(mediaUrl(coverImage))})` } : undefined}
                       >
                         {!coverImage && <img src="/logo.png" alt="" className="category-card-logo" />}
                       </div>
@@ -4038,16 +4043,13 @@ function App() {
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLightbox(galleryImages.map(g => ({ type: g.type, url: mediaUrl(g.url), alt: 'Lash work' })), i) } }}
               >
                 {img.type === 'video' ? (
-                  <video
+                  <LazyVideo
                     src={mediaUrl(img.url)}
-                    autoPlay
-                    muted
-                    loop
-                    playsInline
-                    style={{ width: '100%', height: '220px', objectFit: 'cover', display: 'block', borderRadius: '8px' }}
+                    style={{ width: '100%', height: '220px' }}
                   />
                 ) : (
-                  <img
+                  <SizedImage
+                    variant="card"
                     src={mediaUrl(img.url)}
                     alt="Lash work"
                     loading="lazy"
