@@ -86,6 +86,7 @@ const tokenFor = (role) => jwt.sign(
 )
 const sysadminHeaders = () => ({ Authorization: `Bearer ${tokenFor('sysadmin')}` })
 const ownerHeaders = () => ({ Authorization: `Bearer ${tokenFor('owner')}` })
+const staffHeaders = () => ({ Authorization: `Bearer ${tokenFor('staff')}` })
 
 const createTestUser = async (roleName) => {
   const roleRow = (await pool.query('SELECT id FROM roles WHERE name = $1', [roleName])).rows[0]
@@ -139,6 +140,7 @@ before(async () => {
   roleTokenInfo.sysadmin = { id: sysadminRow.id, username: sysadminRow.username, tokenVersion: sysadminRow.token_version }
   roleTokenInfo.sysadmin.sessionId = await createTestSessionId(pool, sysadminRow.id)
   await createTestUser('owner')
+  await createTestUser('staff')
 })
 
 // ── Admin: setting up options ────────────────────────────────────────────────
@@ -243,6 +245,69 @@ test('GET /api/products (public) returns optionLabel, hasCustomOptions and the o
   assert.strictEqual(cashewRow.stockQuantity, 12)
   assert.strictEqual(mochaRow.name, 'Mocha')
   assert.strictEqual(mochaRow.stockQuantity, 0)
+})
+
+// ── Admin: adding stock from the Options modal's own row ───────────────────────
+
+test('restocking an option adds to its current stock (not overwriting it) and logs a restock movement', async () => {
+  const product = await createProduct()
+  await request('PATCH', `/api/admin/products/${product.id}`, { optionLabel: 'Shade' }, sysadminHeaders())
+  const option = await createOption(product, { name: 'Caramel', stockQuantity: 5 })
+
+  const res = await request('POST', `/api/admin/products/${product.id}/options/${option.id}/restock`, { quantity: 7 }, sysadminHeaders())
+  assert.strictEqual(res.status, 200)
+  assert.strictEqual(res.data.stockQuantity, 12)
+
+  const row = (await pool.query('SELECT stock_quantity FROM product_options WHERE id = $1', [option.id])).rows[0]
+  assert.strictEqual(row.stock_quantity, 12)
+
+  const movement = (await pool.query(
+    'SELECT * FROM stock_movements WHERE product_option_id = $1 AND reason = $2', [option.id, 'restock']
+  )).rows[0]
+  assert.ok(movement, 'the restock should be logged to stock_movements')
+  assert.strictEqual(movement.change, 7)
+})
+
+test('restocking an option rejects zero, negative and non-integer quantities', async () => {
+  const product = await createProduct()
+  await request('PATCH', `/api/admin/products/${product.id}`, { optionLabel: 'Shade' }, sysadminHeaders())
+  const option = await createOption(product, { name: 'Hazelnut', stockQuantity: 5 })
+
+  for (const quantity of [0, -3, 2.5, 'five', null, undefined]) {
+    const res = await request('POST', `/api/admin/products/${product.id}/options/${option.id}/restock`, { quantity }, sysadminHeaders())
+    assert.strictEqual(res.status, 400, `expected ${JSON.stringify(quantity)} to be rejected`)
+  }
+
+  const row = (await pool.query('SELECT stock_quantity FROM product_options WHERE id = $1', [option.id])).rows[0]
+  assert.strictEqual(row.stock_quantity, 5, 'stock should be unchanged after every rejected attempt')
+})
+
+test('restocking rejects an option that belongs to a different product', async () => {
+  const productA = await createProduct()
+  const productB = await createProduct()
+  await request('PATCH', `/api/admin/products/${productA.id}`, { optionLabel: 'Shade' }, sysadminHeaders())
+  const optionOnA = await createOption(productA, { name: 'Pistachio', stockQuantity: 5 })
+
+  const res = await request('POST', `/api/admin/products/${productB.id}/options/${optionOnA.id}/restock`, { quantity: 10 }, sysadminHeaders())
+  assert.strictEqual(res.status, 404)
+
+  const row = (await pool.query('SELECT stock_quantity FROM product_options WHERE id = $1', [optionOnA.id])).rows[0]
+  assert.strictEqual(row.stock_quantity, 5)
+})
+
+test('restocking an option requires sysadmin or owner - staff is blocked, unauthenticated is rejected', async () => {
+  const product = await createProduct()
+  await request('PATCH', `/api/admin/products/${product.id}`, { optionLabel: 'Shade' }, sysadminHeaders())
+  const option = await createOption(product, { name: 'Toffee', stockQuantity: 5 })
+
+  const staffAttempt = await request('POST', `/api/admin/products/${product.id}/options/${option.id}/restock`, { quantity: 10 }, staffHeaders())
+  assert.strictEqual(staffAttempt.status, 403)
+
+  const unauthenticated = await request('POST', `/api/admin/products/${product.id}/options/${option.id}/restock`, { quantity: 10 })
+  assert.strictEqual(unauthenticated.status, 401)
+
+  const row = (await pool.query('SELECT stock_quantity FROM product_options WHERE id = $1', [option.id])).rows[0]
+  assert.strictEqual(row.stock_quantity, 5)
 })
 
 // ── Orders ────────────────────────────────────────────────────────────────────

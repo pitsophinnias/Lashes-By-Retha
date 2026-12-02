@@ -146,6 +146,9 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
   const [remindersBusyId, setRemindersBusyId] = useState(null)
   const [imageTab, setImageTab] = useState(() => new URLSearchParams(window.location.search).get('tab') || 'products')
   const [productImages, setProductImages] = useState({})
+  // Every photo for a product, in order - productImages above still just
+  // holds the first/main one, used wherever only one image is shown.
+  const [productImagesList, setProductImagesList] = useState({})
   const [classImages, setClassImages] = useState({})
   const [galleryImages, setGalleryImages] = useState([])
   const [uploadStatus, setUploadStatus] = useState({})
@@ -244,6 +247,11 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
   const [bulkOptionsText, setBulkOptionsText] = useState('')
   const [bulkOptionsStartStock, setBulkOptionsStartStock] = useState('')
   const [optionsManagerStatus, setOptionsManagerStatus] = useState(null)
+  // Quick "add stock" on an existing option's own row, keyed by option id -
+  // separate from the stockAdjustTarget popup, which still handles
+  // corrections (negative changes) and a reason/note.
+  const [optionStockDraft, setOptionStockDraft] = useState({})
+  const [optionStockErrors, setOptionStockErrors] = useState({})
 
   // ── Sale pricing ──────────────────────────────────────────────────────────
   const [saleManagerProductId, setSaleManagerProductId] = useState(null)
@@ -1195,6 +1203,7 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
       const res = await apiFetch(`/api/upload/products/${p.id}`)
       const data = await res.json()
       if (data && data.url) setProductImages(prev => ({ ...prev, [p.id]: data.url }))
+      if (data && Array.isArray(data.images)) setProductImagesList(prev => ({ ...prev, [p.id]: data.images }))
       try {
         const posRes = await apiFetch(`/api/position/products/${p.id}`)
         const posData = await posRes.json()
@@ -1367,6 +1376,79 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
         const res = await apiFetch(`/api/categories/${category.id}/image`, { method: 'DELETE' })
         if (!res.ok) throw new Error('Failed to remove cover image.')
         setCategories(prev => prev.map(c => c.id === category.id ? { ...c, imageUrl: null } : c))
+      },
+    })
+  }
+
+  // Several photos per product - uploadProductImages appends to whatever
+  // the product already has (the backend enforces the 8-photo cap), the
+  // other three reorder/promote/remove one from the row of thumbnails.
+  // Every response carries the product's full, freshly re-sorted image
+  // list, so productImagesList (and the single-image productImages mirror,
+  // for every place that still only shows one) are both just set straight
+  // from it - no local reordering math needed here.
+  const uploadProductImages = async (productId, fileList) => {
+    if (!fileList || fileList.length === 0) return
+    const key = `products-${productId}`
+    setUploadStatus(prev => ({ ...prev, [key]: 'uploading' }))
+    const formData = new FormData()
+    Array.from(fileList).forEach(file => formData.append('images', file))
+    try {
+      const res = await apiFetch(`/api/admin/products/${productId}/images`, { method: 'POST', body: formData })
+      const data = await res.json()
+      if (res.ok) {
+        setProductImagesList(prev => ({ ...prev, [productId]: data }))
+        setProductImages(prev => ({ ...prev, [productId]: data[0]?.url }))
+        setUploadStatus(prev => ({ ...prev, [key]: 'success' }))
+        setTimeout(() => setUploadStatus(prev => ({ ...prev, [key]: null })), 3000)
+      } else {
+        setUploadStatus(prev => ({ ...prev, [key]: data.error || 'Upload failed. Please try again.' }))
+      }
+    } catch {
+      setUploadStatus(prev => ({ ...prev, [key]: 'Upload failed. Please try again.' }))
+    }
+  }
+
+  const moveProductImage = async (productId, imageId, direction) => {
+    try {
+      const res = await apiFetch(`/api/admin/products/${productId}/images/${imageId}/move`, {
+        method: 'PATCH',
+        body: JSON.stringify({ direction }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        setProductImagesList(prev => ({ ...prev, [productId]: data }))
+        setProductImages(prev => ({ ...prev, [productId]: data[0]?.url }))
+      }
+    } catch {}
+  }
+
+  const makeProductImageMain = async (productId, imageId) => {
+    try {
+      const res = await apiFetch(`/api/admin/products/${productId}/images/${imageId}/make-main`, { method: 'PATCH' })
+      const data = await res.json()
+      if (res.ok) {
+        setProductImagesList(prev => ({ ...prev, [productId]: data }))
+        setProductImages(prev => ({ ...prev, [productId]: data[0]?.url }))
+      }
+    } catch {}
+  }
+
+  const removeProductImageAt = async (productId, image) => {
+    await confirmDialog({
+      variant: 'neutral',
+      title: 'Remove Photo',
+      subject: { image: image.url, name: '' },
+      summary: "This photo will be removed from the product. You can add more any time.",
+      confirmLabel: 'Remove this photo',
+      busyLabel: 'Removing…',
+      successMessage: 'Photo removed',
+      onConfirm: async () => {
+        const res = await apiFetch(`/api/admin/products/${productId}/images/${image.id}`, { method: 'DELETE' })
+        const data = await res.json()
+        if (!res.ok) throw new Error('Failed to remove photo.')
+        setProductImagesList(prev => ({ ...prev, [productId]: data }))
+        setProductImages(prev => ({ ...prev, [productId]: data[0]?.url }))
       },
     })
   }
@@ -1711,6 +1793,8 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
     setBulkOptionsText('')
     setBulkOptionsStartStock('')
     setOptionsManagerStatus(null)
+    setOptionStockDraft({})
+    setOptionStockErrors({})
   }
 
   // Turning per-option pricing off is a step back from what's currently
@@ -1851,6 +1935,36 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
       })
       if (res.ok) await fetchProducts()
     } catch {}
+  }
+
+  // Quick restock from an existing option's own row - always a positive
+  // whole number, always added to (never overwriting) the current stock.
+  // Reuses the same stock endpoint as the stockAdjustTarget popup, which
+  // logs it to stock_movements with reason "restock" just like any other
+  // restock does.
+  const addOptionStock = async (optionId) => {
+    const raw = optionStockDraft[optionId] ?? ''
+    const amount = Number(raw)
+    if (!raw.trim() || !Number.isInteger(amount) || amount <= 0) {
+      setOptionStockErrors(prev => ({ ...prev, [optionId]: 'Enter a whole number greater than 0.' }))
+      return
+    }
+    try {
+      const res = await apiFetch(`/api/admin/products/${optionsManagerProductId}/options/${optionId}/restock`, {
+        method: 'POST',
+        body: JSON.stringify({ quantity: amount }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        await fetchProducts()
+        setOptionStockDraft(prev => ({ ...prev, [optionId]: '' }))
+        setOptionStockErrors(prev => ({ ...prev, [optionId]: null }))
+      } else {
+        setOptionStockErrors(prev => ({ ...prev, [optionId]: data.error || 'Failed to add stock.' }))
+      }
+    } catch {
+      setOptionStockErrors(prev => ({ ...prev, [optionId]: 'Failed to add stock.' }))
+    }
   }
 
   // ── Sale pricing ──────────────────────────────────────────────────────────
@@ -4736,6 +4850,23 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                                   >
                                     {o.stockQuantity}
                                   </span>
+                                  <input
+                                    className="category-input"
+                                    type="number"
+                                    min="1"
+                                    step="1"
+                                    style={{ width: 56, padding: '4px 6px', fontSize: 12 }}
+                                    value={optionStockDraft[o.id] ?? ''}
+                                    onChange={e => setOptionStockDraft(prev => ({ ...prev, [o.id]: e.target.value }))}
+                                    placeholder="Qty"
+                                  />
+                                  <button
+                                    className="upload-btn"
+                                    style={{ padding: '3px 9px', fontSize: 11 }}
+                                    onClick={() => addOptionStock(o.id)}
+                                  >
+                                    Add stock
+                                  </button>
                                   <button className="secondary-btn" style={{ padding: '3px 7px', fontSize: 11 }} onClick={() => moveCustomOption(o.id, 'up')}>&uarr;</button>
                                   <button className="secondary-btn" style={{ padding: '3px 7px', fontSize: 11 }} onClick={() => moveCustomOption(o.id, 'down')}>&darr;</button>
                                   <button
@@ -4745,6 +4876,11 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                                   >
                                     {o.isActive ? 'Off' : 'On'}
                                   </button>
+                                  {optionStockErrors[o.id] && (
+                                    <div style={{ width: '100%', fontSize: 11, color: '#A23F51' }}>
+                                      {optionStockErrors[o.id]}
+                                    </div>
+                                  )}
                                 </div>
                               ))}
                             </div>
@@ -5001,8 +5137,8 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                                 {group.name} ({group.products.length})
                               </button>
                               {isOpen(group.slug) && group.products.map(p => (
+                      <React.Fragment key={p.id}>
                       <div
-                        key={p.id}
                         id={`product-card-${p.id}`}
                         className="admin-card"
                         style={{ background: highlightedProductId === p.id ? '#FADADD' : (p.id % 2 === 0 ? '#F7EEF0' : '#F5F2F8'), transition: highlightedProductId === p.id ? 'none' : 'background 1.8s ease-out' }}
@@ -5064,20 +5200,18 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '10px', flexShrink: 0 }}>
                           <label htmlFor={`file-product-${p.id}`} className="upload-btn" style={{ whiteSpace: 'nowrap' }}>
-                            {productImages[p.id] ? 'Replace Image' : 'Upload Image'}
+                            Add Photos
                           </label>
                           <input
                             id={`file-product-${p.id}`}
                             type="file"
                             accept="image/*"
-                            onChange={(e) => handleUpload('products', p.id, e.target.files[0])}
+                            multiple
+                            onChange={(e) => { uploadProductImages(p.id, e.target.files); e.target.value = '' }}
                           />
                           <div style={{ fontSize: '11px', color: '#9A8A8E', textAlign: 'right', maxWidth: '150px', lineHeight: 1.4 }}>
-                            Best size: 1080 x 1440 (portrait). Photos taken on a phone fit well.
+                            Best size: 1080 x 1440 (portrait). Photos taken on a phone fit well. Up to 8 photos - the first is the one shown everywhere else.
                           </div>
-                          {productImages[p.id] && (
-                            <button className="delete-btn" onClick={() => removeProductImage(p)}>Remove Image</button>
-                          )}
                           {productImages[p.id] && (
                             <div className="adjust-controls">
                               <button className="adj-btn" onClick={() => adjustPosition('products', p.id, 'up')}>^</button>
@@ -5093,6 +5227,46 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                           )}
                         </div>
                       </div>
+                      {productImagesList[p.id]?.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, padding: '0 14px 14px' }}>
+                          {productImagesList[p.id].map((img, idx) => (
+                            <div key={img.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+                              <div style={{ width: 60, height: 80, borderRadius: 8, overflow: 'hidden', border: idx === 0 ? '2px solid #C47A8A' : '1px solid #EDD5DB' }}>
+                                <SizedImage variant="card" src={mediaUrl(img.url)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                              </div>
+                              {idx === 0 ? (
+                                <span style={{ fontSize: 10, fontWeight: 700, color: '#8C5A6A' }}>Main</span>
+                              ) : (
+                                <button className="secondary-btn" style={{ padding: '2px 6px', fontSize: 10 }} onClick={() => makeProductImageMain(p.id, img.id)}>
+                                  Make main
+                                </button>
+                              )}
+                              <div style={{ display: 'flex', gap: 3 }}>
+                                <button
+                                  className="secondary-btn"
+                                  style={{ padding: '2px 6px', fontSize: 10 }}
+                                  disabled={idx === 0}
+                                  onClick={() => moveProductImage(p.id, img.id, 'left')}
+                                >
+                                  &larr;
+                                </button>
+                                <button
+                                  className="secondary-btn"
+                                  style={{ padding: '2px 6px', fontSize: 10 }}
+                                  disabled={idx === productImagesList[p.id].length - 1}
+                                  onClick={() => moveProductImage(p.id, img.id, 'right')}
+                                >
+                                  &rarr;
+                                </button>
+                              </div>
+                              <button className="delete-btn" style={{ padding: '2px 6px', fontSize: 10 }} onClick={() => removeProductImageAt(p.id, img)}>
+                                Remove
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      </React.Fragment>
                               ))}
                             </div>
                           ))}

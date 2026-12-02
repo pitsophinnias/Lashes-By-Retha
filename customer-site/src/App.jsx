@@ -4,6 +4,7 @@ import Lightbox, { ExpandHint } from './Lightbox.jsx'
 import ProductSheet from './ProductSheet.jsx'
 import SizedImage from './SizedImage.jsx'
 import LazyVideo from './LazyVideo.jsx'
+import ProductCarousel from './ProductCarousel.jsx'
 import { cardUrl } from './imageSizes.js'
 import QuickAddPanel from './QuickAddPanel.jsx'
 import { getCardButtonState, showsPreorderCard, cardObjectPosition } from './productCard.js'
@@ -743,6 +744,12 @@ function App() {
   // Chosen custom option (e.g. shade) id, keyed by product id.
   const [selectedCustomOptionId, setSelectedCustomOptionId] = useState({})
   const [productImages, setProductImages] = useState({})
+  // Every image for a product, in order (the first is the same one
+  // productImages above holds) - keyed by product id, [] until loaded or
+  // if the product has no images at all. Only used where a product can
+  // show more than one photo (the card carousel, the full viewer); every
+  // other place a product image appears still just reads productImages.
+  const [productImagesList, setProductImagesList] = useState({})
   const [productPositions, setProductPositions] = useState({})
   const [galleryImages, setGalleryImages] = useState([])
   const [categories, setCategories] = useState([])
@@ -1103,6 +1110,7 @@ function App() {
         const res = await fetch(`${API}/api/upload/products/${p.id}`)
         const data = await res.json()
         if (data && data.url) setProductImages(prev => ({ ...prev, [p.id]: data.url }))
+        if (data && Array.isArray(data.images)) setProductImagesList(prev => ({ ...prev, [p.id]: data.images }))
       } catch {}
       try {
         const posRes = await fetch(`${API}/api/position/products/${p.id}`)
@@ -1944,6 +1952,37 @@ function App() {
     const renderImageBox = (stopPropagate, overlay, variant = 'sheet') => {
       const isCard = variant === 'card'
       const objectPosition = cardObjectPosition(productPositions[product.id])
+      const images = productImagesList[product.id] && productImagesList[product.id].length > 0
+        ? productImagesList[product.id]
+        : (productImages[product.id] ? [{ id: 'main', url: productImages[product.id] }] : [])
+      const hasMultipleImages = isCard && images.length > 1
+      const saleBadge = showingFromPrice
+        ? anyOptionOnSale && <span className="sale-badge">SALE</span>
+        : pricing.onSale && <span className="sale-badge">SAVE R {pricing.saveAmount.toFixed(2)}</span>
+
+      // A product with more than one photo gets a swipeable carousel
+      // instead - its own click handling per slide/arrow/dot, so the box
+      // itself carries no single onClick/onKeyDown opener like the
+      // single-image case below does.
+      if (hasMultipleImages) {
+        return (
+          <div className={`product-image-box product-image-box-card hbh-image-box`}>
+            <ProductCarousel
+              images={images.map(img => ({ id: img.id, url: mediaUrl(img.url) }))}
+              alt={product.name}
+              objectPosition={objectPosition}
+              onImageClick={(i, e) => {
+                if (stopPropagate) e.stopPropagation()
+                openLightbox(images.map(img => ({ type: 'image', url: mediaUrl(img.url), alt: product.name })), i)
+              }}
+            />
+            <ExpandHint />
+            {saleBadge}
+            {overlay}
+          </div>
+        )
+      }
+
       return (
         <div
           className={`product-image-box${isCard ? ' product-image-box-card' : ''} hbh-image-box`}
@@ -1980,9 +2019,7 @@ function App() {
           ) : (
             <div className={`product-image-placeholder${isCard ? ' product-image-placeholder-card' : ''}`}>Product Image</div>
           )}
-          {showingFromPrice
-            ? anyOptionOnSale && <span className="sale-badge">SALE</span>
-            : pricing.onSale && <span className="sale-badge">SAVE R {pricing.saveAmount.toFixed(2)}</span>}
+          {saleBadge}
           {overlay}
         </div>
       )
@@ -2608,6 +2645,79 @@ function App() {
 
         .product-img-cover {
           object-fit: cover;
+        }
+
+        /* The card carousel - native horizontal scroll-snap does the
+           actual swiping, so a vertical finger drag still scrolls the
+           page as normal instead of being captured by the card. */
+        .hbh-carousel-track {
+          display: flex;
+          width: 100%;
+          height: 100%;
+          overflow-x: auto;
+          overflow-y: hidden;
+          scroll-snap-type: x mandatory;
+          -webkit-overflow-scrolling: touch;
+          scrollbar-width: none;
+          /* Claims horizontal drags for the carousel itself (native
+             scroll-snap); a mostly-vertical drag is left for the browser
+             to scroll the page with, exactly as if this box weren't here. */
+          touch-action: pan-x;
+        }
+        .hbh-carousel-track::-webkit-scrollbar { display: none; }
+        .hbh-carousel-slide {
+          flex: 0 0 100%;
+          width: 100%;
+          height: 100%;
+          scroll-snap-align: start;
+          cursor: pointer;
+        }
+        .hbh-carousel-arrow {
+          position: absolute;
+          top: 50%;
+          transform: translateY(-50%);
+          width: 30px;
+          height: 30px;
+          border-radius: 50%;
+          border: none;
+          background: rgba(44, 26, 32, 0.45);
+          color: #FFFFFF;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          opacity: 0;
+          transition: opacity 0.2s ease;
+          z-index: 2;
+        }
+        .hbh-carousel-arrow-left { left: 6px; }
+        .hbh-carousel-arrow-right { right: 6px; }
+        @media (hover: hover) {
+          .product-card:hover .hbh-carousel-arrow { opacity: 1; }
+        }
+        .hbh-carousel-dots {
+          position: absolute;
+          bottom: 8px;
+          left: 0;
+          right: 0;
+          display: flex;
+          justify-content: center;
+          gap: 5px;
+          z-index: 2;
+        }
+        .hbh-carousel-dot {
+          width: 6px;
+          height: 6px;
+          border-radius: 50%;
+          border: none;
+          padding: 0;
+          background: rgba(255, 255, 255, 0.65);
+          cursor: pointer;
+        }
+        .hbh-carousel-dot-active {
+          background: #FFFFFF;
+          width: 7px;
+          height: 7px;
         }
 
         .product-card:hover .product-img {

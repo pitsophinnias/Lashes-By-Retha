@@ -2555,18 +2555,25 @@ const productHasHistory = async (client, productId) => {
   return orderItems.rows.length > 0 || stockMovements.rows.length > 0 || preorders.rows.length > 0
 }
 
-// Permanently removes a product's uploaded image file and its media row.
-// Best-effort: a storage hiccup here never blocks the product row itself
-// from being deleted.
-const deleteProductImage = async (productId) => {
+// Permanently removes every one of a product's uploaded image files (the
+// media mirror row, plus any remaining product_images rows and their
+// files - for a hard delete these are usually already gone, cascaded
+// away with the product row itself, but a soft-deleted product keeps its
+// row and still needs this). Best-effort: a storage hiccup here never
+// blocks the product row/history itself.
+const deleteAllProductImages = async (productId) => {
   try {
     const mediaResult = await pool.query(
       'SELECT url FROM media WHERE type = $1 AND item_id = $2', ['products', productId]
     )
     if (mediaResult.rows[0]?.url) deleteByUrl(mediaResult.rows[0].url)
     await pool.query('DELETE FROM media WHERE type = $1 AND item_id = $2', ['products', productId])
+
+    const imagesResult = await pool.query('SELECT url FROM product_images WHERE product_id = $1', [productId])
+    imagesResult.rows.forEach((row) => deleteByUrl(row.url))
+    await pool.query('DELETE FROM product_images WHERE product_id = $1', [productId])
   } catch (err) {
-    await logError('deleteProductImage', err)
+    await logError('deleteAllProductImages', err)
   }
 }
 
@@ -2600,17 +2607,25 @@ app.delete('/api/admin/products/:id', authenticate, requireRole('sysadmin', 'own
         [id]
       )
       await client.query('COMMIT')
-      await deleteProductImage(id)
+      await deleteAllProductImages(id)
       await addNotification('section', 'Product deleted', `"${product.name}" was deleted.`)
       return res.json({ success: true, mode: 'soft' })
     }
+
+    // product_images cascades away with the product row itself (ON DELETE
+    // CASCADE) - captured here, before that happens, so the files
+    // themselves can still be unlinked once the transaction commits.
+    const imageUrlsToDelete = (await client.query(
+      'SELECT url FROM product_images WHERE product_id = $1', [id]
+    )).rows.map((r) => r.url)
 
     await client.query('DELETE FROM product_variants WHERE product_id = $1', [id])
     await client.query('DELETE FROM product_options WHERE product_id = $1', [id])
     await client.query('DELETE FROM product_categories WHERE product_id = $1', [id])
     await client.query('DELETE FROM products WHERE id = $1', [id])
     await client.query('COMMIT')
-    await deleteProductImage(id)
+    imageUrlsToDelete.forEach((url) => deleteByUrl(url))
+    await deleteAllProductImages(id)
     await addNotification('section', 'Product deleted', `"${product.name}" was deleted.`)
     res.json({ success: true, mode: 'hard' })
   } catch (err) {
@@ -3040,6 +3055,43 @@ app.post('/api/admin/products/:productId/options/:optionId/stock', authenticate,
   } catch (err) {
     res.status(500).json({ error: 'Failed to adjust stock' })
     await logError('POST /api/admin/products/:productId/options/:optionId/stock', err, req)
+  }
+})
+
+// Dedicated "add stock" for the Options modal's own row - always a
+// positive whole number, always added to the option's current stock.
+// Kept separate from the /stock route above (which also allows negative
+// changes, for corrections made via the stock-adjustment popup) so this
+// one can reject anything that isn't a straightforward restock. Still
+// logged to stock_movements with reason "restock", same as any other
+// restock, so history/analytics stay correct.
+app.post('/api/admin/products/:productId/options/:optionId/restock', authenticate, requireRole('sysadmin', 'owner'), async (req, res) => {
+  const productId = parseInt(req.params.productId)
+  const optionId = parseInt(req.params.optionId)
+  const amount = Number(req.body.quantity)
+  if (!Number.isInteger(amount) || amount <= 0) {
+    return res.status(400).json({ error: 'Enter a whole number greater than 0.' })
+  }
+  try {
+    const existingResult = await pool.query(
+      'SELECT * FROM product_options WHERE id = $1 AND product_id = $2', [optionId, productId]
+    )
+    if (existingResult.rows.length === 0) return res.status(404).json({ error: 'Option not found' })
+    const existing = existingResult.rows[0]
+    const newStock = existing.stock_quantity + amount
+    const result = await pool.query(
+      'UPDATE product_options SET stock_quantity = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
+      [newStock, optionId]
+    )
+    await pool.query(
+      'INSERT INTO stock_movements (product_id, product_option_id, change, reason, user_id) VALUES ($1, $2, $3, $4, $5)',
+      [productId, optionId, amount, 'restock', req.user.id]
+    )
+    const o = result.rows[0]
+    res.json({ id: o.id, stockQuantity: o.stock_quantity })
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to add stock' })
+    await logError('POST /api/admin/products/:productId/options/:optionId/restock', err, req)
   }
 })
 
@@ -4988,6 +5040,9 @@ app.delete('/api/gallery/:id', authenticate, requireRole('sysadmin', 'owner'), a
   }
 })
 
+// For products, also returns every photo (not just the first/main one),
+// so the customer site's card carousel and full viewer have the whole
+// set without a separate request per product.
 app.get('/api/upload/:type/:id', async (req, res) => {
   const { type, id } = req.params
   if (type !== 'products' && type !== 'classes') return res.status(400).json({ error: 'Invalid type' })
@@ -4996,9 +5051,16 @@ app.get('/api/upload/:type/:id', async (req, res) => {
       'SELECT url FROM media WHERE type = $1 AND item_id = $2',
       [type, id]
     )
+    if (type === 'products') {
+      const images = await pool.query(
+        'SELECT id, url FROM product_images WHERE product_id = $1 ORDER BY sort_order ASC, id ASC',
+        [id]
+      )
+      return res.json({ url: result.rows[0]?.url || null, images: images.rows })
+    }
     res.json({ url: result.rows[0]?.url || null })
   } catch {
-    res.json({ url: null })
+    res.json({ url: null, images: [] })
   }
 })
 
@@ -5025,6 +5087,240 @@ app.delete('/api/upload/:type/:id', authenticate, requireRole('sysadmin', 'owner
   } catch (err) {
     res.status(500).json({ error: 'Failed to remove image' })
     await logError('DELETE /api/upload/:type/:id', err, req)
+  }
+})
+
+// ── Multiple product photos (front/side/back/detail, etc.) ───────────────────
+const MAX_PRODUCT_IMAGES = 8
+
+const serializeProductImage = (img) => ({ id: img.id, url: img.url, sortOrder: img.sort_order })
+
+// Keeps media (type='products') pointed at the first (lowest sort_order)
+// product_images row, so every place that still reads a product's photo
+// through the old single-image endpoint - cart, order summaries, admin
+// lists, anywhere not specifically updated to show every photo - keeps
+// working exactly as before, with no changes needed there. Clears the
+// mirror entirely once a product has no images left at all.
+const syncProductImageMirror = async (productId) => {
+  const first = await pool.query(
+    'SELECT url FROM product_images WHERE product_id = $1 ORDER BY sort_order ASC, id ASC LIMIT 1',
+    [productId]
+  )
+  if (first.rows.length === 0) {
+    await pool.query(`DELETE FROM media WHERE type = 'products' AND item_id = $1`, [productId])
+    return
+  }
+  await pool.query(
+    `INSERT INTO media (type, item_id, url, public_id, resource_type, updated_at)
+     VALUES ('products', $1, $2, $2, 'image', NOW())
+     ON CONFLICT (type, item_id) DO UPDATE SET url = $2, public_id = $2, resource_type = 'image', updated_at = NOW()`,
+    [productId, first.rows[0].url]
+  )
+}
+
+app.get('/api/admin/products/:id/images', authenticate, requireRole('sysadmin', 'owner'), async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT * FROM product_images WHERE product_id = $1 ORDER BY sort_order ASC, id ASC',
+      [req.params.id]
+    )
+    res.json(result.rows.map(serializeProductImage))
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch images' })
+    await logError('GET /api/admin/products/:id/images', err, req)
+  }
+})
+
+// Several files in one request (field name "images"), appended after
+// whatever the product already has - up to MAX_PRODUCT_IMAGES in total,
+// checked here rather than left to multer's own per-request cap, since
+// the limit is on the product, not on any one upload. Validated the same
+// way every other upload in this app is: fileFilter (extension + mimetype)
+// already ran by the time this handler runs, checkFileSize and
+// generateImageSizes run per file below - a single bad file fails (and
+// cleans up) the whole batch rather than silently saving the rest.
+app.post('/api/admin/products/:id/images', authenticate, uploadLimiter, requireRole('sysadmin', 'owner'), upload.array('images', MAX_PRODUCT_IMAGES), async (req, res) => {
+  const productId = parseInt(req.params.id)
+  const files = req.files || []
+  if (files.length === 0) return res.status(400).json({ error: 'No files uploaded' })
+  const cleanupAll = () => files.forEach((f) => deleteByUrl(relativeUrlForFile(f)))
+
+  const productResult = await pool.query('SELECT id FROM products WHERE id = $1', [productId])
+  if (productResult.rows.length === 0) {
+    cleanupAll()
+    return res.status(404).json({ error: 'Product not found' })
+  }
+
+  // fileFilter allows video generally (for gallery uploads elsewhere) -
+  // not a product photo, so the whole batch is rejected rather than
+  // silently dropping just the video.
+  if (files.some((f) => isVideoExtension(f.filename))) {
+    cleanupAll()
+    return res.status(400).json({ error: 'Only images are allowed for product photos.' })
+  }
+
+  for (const file of files) {
+    const sizeError = checkFileSize(file)
+    if (sizeError) {
+      cleanupAll()
+      return res.status(400).json({ error: sizeError })
+    }
+  }
+
+  const existingCount = parseInt((await pool.query(
+    'SELECT COUNT(*) FROM product_images WHERE product_id = $1', [productId]
+  )).rows[0].count)
+  if (existingCount + files.length > MAX_PRODUCT_IMAGES) {
+    cleanupAll()
+    return res.status(400).json({
+      error: `Up to ${MAX_PRODUCT_IMAGES} photos per product - this one already has ${existingCount}.`,
+    })
+  }
+
+  for (const file of files) {
+    try {
+      await generateImageSizes(file.path)
+    } catch (err) {
+      cleanupAll()
+      await logSecurityEvent({
+        type: 'upload_rejected', severity: SEVERITY.INFO, ip: req.ip, identifier: req.user?.username,
+        route: 'POST /api/admin/products/:id/images', details: 'Failed to process image',
+      })
+      return res.status(400).json({ error: "We couldn't process one of those photos - please try different photos." })
+    }
+  }
+
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const existingRows = (await client.query(
+      'SELECT sort_order FROM product_images WHERE product_id = $1 FOR UPDATE', [productId]
+    )).rows
+    let nextSortOrder = existingRows.length > 0 ? Math.max(...existingRows.map((r) => r.sort_order)) + 1 : 0
+    for (const file of files) {
+      await client.query(
+        'INSERT INTO product_images (product_id, url, sort_order) VALUES ($1, $2, $3)',
+        [productId, relativeUrlForFile(file), nextSortOrder]
+      )
+      nextSortOrder += 1
+    }
+    await client.query('COMMIT')
+    await syncProductImageMirror(productId)
+    const result = await pool.query(
+      'SELECT * FROM product_images WHERE product_id = $1 ORDER BY sort_order ASC, id ASC', [productId]
+    )
+    res.status(201).json(result.rows.map(serializeProductImage))
+  } catch (err) {
+    await client.query('ROLLBACK')
+    cleanupAll()
+    res.status(500).json({ error: 'Failed to save images' })
+    await logError('POST /api/admin/products/:id/images', err, req)
+  } finally {
+    client.release()
+  }
+})
+
+// Swaps this image's position with its neighbour left/right, scoped to
+// its own product - mirrors PATCH /api/admin/products/:productId/options/:optionId/move.
+app.patch('/api/admin/products/:productId/images/:imageId/move', authenticate, requireRole('sysadmin', 'owner'), async (req, res) => {
+  const productId = parseInt(req.params.productId)
+  const imageId = parseInt(req.params.imageId)
+  const { direction } = req.body
+  if (!['left', 'right'].includes(direction)) return res.status(400).json({ error: 'direction must be left or right' })
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const ordered = (await client.query(
+      'SELECT id FROM product_images WHERE product_id = $1 ORDER BY sort_order ASC, id ASC FOR UPDATE',
+      [productId]
+    )).rows
+    const idx = ordered.findIndex((img) => img.id === imageId)
+    if (idx === -1) {
+      await client.query('ROLLBACK')
+      return res.status(404).json({ error: 'Image not found' })
+    }
+    const swapIdx = direction === 'left' ? idx - 1 : idx + 1
+    if (swapIdx < 0 || swapIdx >= ordered.length) {
+      await client.query('ROLLBACK')
+      return res.status(400).json({ error: `This photo is already ${direction === 'left' ? 'first' : 'last'}` })
+    }
+    for (let i = 0; i < ordered.length; i++) {
+      await client.query('UPDATE product_images SET sort_order = $1 WHERE id = $2', [i, ordered[i].id])
+    }
+    await client.query('UPDATE product_images SET sort_order = $1 WHERE id = $2', [swapIdx, ordered[idx].id])
+    await client.query('UPDATE product_images SET sort_order = $1 WHERE id = $2', [idx, ordered[swapIdx].id])
+    await client.query('COMMIT')
+    await syncProductImageMirror(productId)
+    const result = await pool.query(
+      'SELECT * FROM product_images WHERE product_id = $1 ORDER BY sort_order ASC, id ASC', [productId]
+    )
+    res.json(result.rows.map(serializeProductImage))
+  } catch (err) {
+    await client.query('ROLLBACK')
+    res.status(500).json({ error: 'Failed to reorder image' })
+    await logError('PATCH /api/admin/products/:productId/images/:imageId/move', err, req)
+  } finally {
+    client.release()
+  }
+})
+
+// Moves this image to the front (sort_order 0), shifting the rest down in
+// their existing relative order - "Make main".
+app.patch('/api/admin/products/:productId/images/:imageId/make-main', authenticate, requireRole('sysadmin', 'owner'), async (req, res) => {
+  const productId = parseInt(req.params.productId)
+  const imageId = parseInt(req.params.imageId)
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const ordered = (await client.query(
+      'SELECT id FROM product_images WHERE product_id = $1 ORDER BY sort_order ASC, id ASC FOR UPDATE',
+      [productId]
+    )).rows
+    const idx = ordered.findIndex((img) => img.id === imageId)
+    if (idx === -1) {
+      await client.query('ROLLBACK')
+      return res.status(404).json({ error: 'Image not found' })
+    }
+    const reordered = [ordered[idx], ...ordered.slice(0, idx), ...ordered.slice(idx + 1)]
+    for (let i = 0; i < reordered.length; i++) {
+      await client.query('UPDATE product_images SET sort_order = $1 WHERE id = $2', [i, reordered[i].id])
+    }
+    await client.query('COMMIT')
+    await syncProductImageMirror(productId)
+    const result = await pool.query(
+      'SELECT * FROM product_images WHERE product_id = $1 ORDER BY sort_order ASC, id ASC', [productId]
+    )
+    res.json(result.rows.map(serializeProductImage))
+  } catch (err) {
+    await client.query('ROLLBACK')
+    res.status(500).json({ error: 'Failed to set main image' })
+    await logError('PATCH /api/admin/products/:productId/images/:imageId/make-main', err, req)
+  } finally {
+    client.release()
+  }
+})
+
+// Deletes the file from disk (card/large sizes included, via deleteByUrl)
+// as well as the row, then re-syncs the media mirror in case the main
+// image itself was just removed.
+app.delete('/api/admin/products/:productId/images/:imageId', authenticate, requireRole('sysadmin', 'owner'), async (req, res) => {
+  const productId = parseInt(req.params.productId)
+  const imageId = parseInt(req.params.imageId)
+  try {
+    const existing = await pool.query(
+      'SELECT * FROM product_images WHERE id = $1 AND product_id = $2', [imageId, productId]
+    )
+    if (existing.rows.length === 0) return res.status(404).json({ error: 'Image not found' })
+    deleteByUrl(existing.rows[0].url)
+    await pool.query('DELETE FROM product_images WHERE id = $1', [imageId])
+    await syncProductImageMirror(productId)
+    const result = await pool.query(
+      'SELECT * FROM product_images WHERE product_id = $1 ORDER BY sort_order ASC, id ASC', [productId]
+    )
+    res.json(result.rows.map(serializeProductImage))
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to remove image' })
+    await logError('DELETE /api/admin/products/:productId/images/:imageId', err, req)
   }
 })
 
