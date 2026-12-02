@@ -953,6 +953,38 @@ const createTables = async () => {
     console.log('Demo wig (per-length pricing) seeded')
   }
 
+  // Several photos per product (front/side/back/detail, like a clothing
+  // shop) instead of just one. product_images is the new source of
+  // truth, ordered by sort_order (lowest = the main image, used
+  // everywhere only one image is needed); products.id cascades so a hard
+  // product delete also drops its image rows (the files themselves still
+  // need deleteByUrl - see deleteAllProductImages in index.js).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS product_images (
+      id SERIAL PRIMARY KEY,
+      product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      url VARCHAR(500) NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `)
+  // One-off backfill: every product's single existing image (media, keyed
+  // by type='products') becomes its first (sort_order 0) product_images
+  // row, so nothing already uploaded is lost now that this table is the
+  // source of truth for product photos. Guarded the same way the payment
+  // ledger backfill above is - only for a product with no product_images
+  // row yet, so it never resurrects one after a deliberate delete, and is
+  // safe to run on every restart.
+  const { rows: productImageBackfillRows } = await pool.query(`
+    INSERT INTO product_images (product_id, url, sort_order)
+    SELECT item_id, url, 0 FROM media
+    WHERE type = 'products' AND item_id NOT IN (SELECT DISTINCT product_id FROM product_images)
+    RETURNING product_id
+  `)
+  if (productImageBackfillRows.length > 0) {
+    console.log(`Product images backfill: ${productImageBackfillRows.length} product(s) given a product_images row for their existing photo`)
+  }
+
   console.log('Database tables ready')
 }
 

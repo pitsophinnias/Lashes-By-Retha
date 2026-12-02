@@ -113,6 +113,30 @@ export default function Lightbox({ items, startIndex = 0, onClose }) {
         {hasMultiple && (
           <div className="hbh-lightbox-counter">{index + 1} of {count}</div>
         )}
+
+        {hasMultiple && (
+          <div className="hbh-lightbox-thumbs" role="tablist" aria-label="Choose an image">
+            {items.map((item, i) => (
+              <button
+                key={i}
+                type="button"
+                className={`hbh-lightbox-thumb${i === index ? ' hbh-lightbox-thumb-active' : ''}`}
+                role="tab"
+                aria-selected={i === index}
+                aria-label={`View image ${i + 1} of ${count}`}
+                onClick={() => goTo(i)}
+              >
+                {item.type === 'video' ? (
+                  <span className="hbh-lightbox-thumb-video-icon" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+                  </span>
+                ) : (
+                  <SizedImage variant="card" src={item.url} alt="" className="hbh-lightbox-thumb-img" loading="lazy" />
+                )}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <style>{`
@@ -141,7 +165,7 @@ export default function Lightbox({ items, startIndex = 0, onClose }) {
           display: flex;
           align-items: center;
           justify-content: center;
-          padding: 56px 64px;
+          padding: 56px 64px 112px;
           box-sizing: border-box;
           touch-action: pinch-zoom;
         }
@@ -193,7 +217,7 @@ export default function Lightbox({ items, startIndex = 0, onClose }) {
         .hbh-lightbox-arrow-right { right: 12px; }
         .hbh-lightbox-counter {
           position: absolute;
-          bottom: 20px;
+          bottom: 92px;
           left: 50%;
           transform: translateX(-50%);
           background: rgba(255, 255, 255, 0.14);
@@ -206,11 +230,49 @@ export default function Lightbox({ items, startIndex = 0, onClose }) {
           border-radius: 20px;
           z-index: 2010;
         }
+        .hbh-lightbox-thumbs {
+          position: absolute;
+          bottom: 0;
+          left: 0;
+          right: 0;
+          display: flex;
+          gap: 8px;
+          padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+          overflow-x: auto;
+          background: linear-gradient(to top, rgba(20, 12, 14, 0.55), rgba(20, 12, 14, 0));
+          z-index: 2010;
+          -webkit-overflow-scrolling: touch;
+        }
+        .hbh-lightbox-thumb {
+          flex: 0 0 auto;
+          width: 48px;
+          height: 48px;
+          border-radius: 6px;
+          border: 2px solid rgba(255, 255, 255, 0.3);
+          background: rgba(255, 255, 255, 0.08);
+          padding: 0;
+          overflow: hidden;
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          color: #FFFFFF;
+        }
+        .hbh-lightbox-thumb-active {
+          border-color: #C47A8A;
+        }
+        .hbh-lightbox-thumb-img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+        }
         @media (max-width: 768px) {
-          .hbh-lightbox-media { padding: 32px 16px; }
+          .hbh-lightbox-media { padding: 32px 16px 100px; }
           .hbh-lightbox-arrow { width: 38px; height: 38px; }
           .hbh-lightbox-arrow-left { left: 6px; }
           .hbh-lightbox-arrow-right { right: 6px; }
+          .hbh-lightbox-counter { bottom: 80px; }
+          .hbh-lightbox-thumb { width: 40px; height: 40px; }
         }
       `}</style>
     </div>

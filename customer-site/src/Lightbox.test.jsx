@@ -114,6 +114,30 @@ describe('Lightbox', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled())
   })
 
+  test('shows no thumbnail row for a single image', () => {
+    const onClose = vi.fn()
+    render(<Lightbox items={[image(1)]} onClose={onClose} />)
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+  })
+
+  test('shows a thumbnail per image, with the active one marked, and opens at the tapped image', () => {
+    const onClose = vi.fn()
+    render(<Lightbox items={[image(1), image(2), image(3)]} startIndex={1} onClose={onClose} />)
+    const thumbs = screen.getAllByRole('tab')
+    expect(thumbs).toHaveLength(3)
+    expect(thumbs[1]).toHaveAttribute('aria-selected', 'true')
+    expect(thumbs[0]).toHaveAttribute('aria-selected', 'false')
+    expect(thumbs[2]).toHaveAttribute('aria-selected', 'false')
+  })
+
+  test('tapping a thumbnail jumps straight to that image', () => {
+    const onClose = vi.fn()
+    render(<Lightbox items={[image(1), image(2), image(3)]} onClose={onClose} />)
+    fireEvent.click(screen.getByRole('tab', { name: 'View image 3 of 3' }))
+    expect(screen.getByText('3 of 3')).toBeInTheDocument()
+    expect(screen.getByAltText('Photo 3')).toBeInTheDocument()
+  })
+
   test('locks body scroll while open', () => {
     const onClose = vi.fn()
     const { unmount } = render(<Lightbox items={[image(1)]} onClose={onClose} />)
