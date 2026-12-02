@@ -244,6 +244,11 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
   const [bulkOptionsText, setBulkOptionsText] = useState('')
   const [bulkOptionsStartStock, setBulkOptionsStartStock] = useState('')
   const [optionsManagerStatus, setOptionsManagerStatus] = useState(null)
+  // Quick "add stock" on an existing option's own row, keyed by option id -
+  // separate from the stockAdjustTarget popup, which still handles
+  // corrections (negative changes) and a reason/note.
+  const [optionStockDraft, setOptionStockDraft] = useState({})
+  const [optionStockErrors, setOptionStockErrors] = useState({})
 
   // ── Sale pricing ──────────────────────────────────────────────────────────
   const [saleManagerProductId, setSaleManagerProductId] = useState(null)
@@ -1711,6 +1716,8 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
     setBulkOptionsText('')
     setBulkOptionsStartStock('')
     setOptionsManagerStatus(null)
+    setOptionStockDraft({})
+    setOptionStockErrors({})
   }
 
   // Turning per-option pricing off is a step back from what's currently
@@ -1851,6 +1858,36 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
       })
       if (res.ok) await fetchProducts()
     } catch {}
+  }
+
+  // Quick restock from an existing option's own row - always a positive
+  // whole number, always added to (never overwriting) the current stock.
+  // Reuses the same stock endpoint as the stockAdjustTarget popup, which
+  // logs it to stock_movements with reason "restock" just like any other
+  // restock does.
+  const addOptionStock = async (optionId) => {
+    const raw = optionStockDraft[optionId] ?? ''
+    const amount = Number(raw)
+    if (!raw.trim() || !Number.isInteger(amount) || amount <= 0) {
+      setOptionStockErrors(prev => ({ ...prev, [optionId]: 'Enter a whole number greater than 0.' }))
+      return
+    }
+    try {
+      const res = await apiFetch(`/api/admin/products/${optionsManagerProductId}/options/${optionId}/restock`, {
+        method: 'POST',
+        body: JSON.stringify({ quantity: amount }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        await fetchProducts()
+        setOptionStockDraft(prev => ({ ...prev, [optionId]: '' }))
+        setOptionStockErrors(prev => ({ ...prev, [optionId]: null }))
+      } else {
+        setOptionStockErrors(prev => ({ ...prev, [optionId]: data.error || 'Failed to add stock.' }))
+      }
+    } catch {
+      setOptionStockErrors(prev => ({ ...prev, [optionId]: 'Failed to add stock.' }))
+    }
   }
 
   // ── Sale pricing ──────────────────────────────────────────────────────────
@@ -4736,6 +4773,23 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                                   >
                                     {o.stockQuantity}
                                   </span>
+                                  <input
+                                    className="category-input"
+                                    type="number"
+                                    min="1"
+                                    step="1"
+                                    style={{ width: 56, padding: '4px 6px', fontSize: 12 }}
+                                    value={optionStockDraft[o.id] ?? ''}
+                                    onChange={e => setOptionStockDraft(prev => ({ ...prev, [o.id]: e.target.value }))}
+                                    placeholder="Qty"
+                                  />
+                                  <button
+                                    className="upload-btn"
+                                    style={{ padding: '3px 9px', fontSize: 11 }}
+                                    onClick={() => addOptionStock(o.id)}
+                                  >
+                                    Add stock
+                                  </button>
                                   <button className="secondary-btn" style={{ padding: '3px 7px', fontSize: 11 }} onClick={() => moveCustomOption(o.id, 'up')}>&uarr;</button>
                                   <button className="secondary-btn" style={{ padding: '3px 7px', fontSize: 11 }} onClick={() => moveCustomOption(o.id, 'down')}>&darr;</button>
                                   <button
@@ -4745,6 +4799,11 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                                   >
                                     {o.isActive ? 'Off' : 'On'}
                                   </button>
+                                  {optionStockErrors[o.id] && (
+                                    <div style={{ width: '100%', fontSize: 11, color: '#A23F51' }}>
+                                      {optionStockErrors[o.id]}
+                                    </div>
+                                  )}
                                 </div>
                               ))}
                             </div>

@@ -3043,6 +3043,43 @@ app.post('/api/admin/products/:productId/options/:optionId/stock', authenticate,
   }
 })
 
+// Dedicated "add stock" for the Options modal's own row - always a
+// positive whole number, always added to the option's current stock.
+// Kept separate from the /stock route above (which also allows negative
+// changes, for corrections made via the stock-adjustment popup) so this
+// one can reject anything that isn't a straightforward restock. Still
+// logged to stock_movements with reason "restock", same as any other
+// restock, so history/analytics stay correct.
+app.post('/api/admin/products/:productId/options/:optionId/restock', authenticate, requireRole('sysadmin', 'owner'), async (req, res) => {
+  const productId = parseInt(req.params.productId)
+  const optionId = parseInt(req.params.optionId)
+  const amount = Number(req.body.quantity)
+  if (!Number.isInteger(amount) || amount <= 0) {
+    return res.status(400).json({ error: 'Enter a whole number greater than 0.' })
+  }
+  try {
+    const existingResult = await pool.query(
+      'SELECT * FROM product_options WHERE id = $1 AND product_id = $2', [optionId, productId]
+    )
+    if (existingResult.rows.length === 0) return res.status(404).json({ error: 'Option not found' })
+    const existing = existingResult.rows[0]
+    const newStock = existing.stock_quantity + amount
+    const result = await pool.query(
+      'UPDATE product_options SET stock_quantity = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
+      [newStock, optionId]
+    )
+    await pool.query(
+      'INSERT INTO stock_movements (product_id, product_option_id, change, reason, user_id) VALUES ($1, $2, $3, $4, $5)',
+      [productId, optionId, amount, 'restock', req.user.id]
+    )
+    const o = result.rows[0]
+    res.json({ id: o.id, stockQuantity: o.stock_quantity })
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to add stock' })
+    await logError('POST /api/admin/products/:productId/options/:optionId/restock', err, req)
+  }
+})
+
 // ── Pre-orders (admin) ───────────────────────────────────────────────────────
 // Past promised_by_date, not yet sent/collected - whether or not the item
 // has actually arrived at the studio. Clears the moment it's dispatched or
