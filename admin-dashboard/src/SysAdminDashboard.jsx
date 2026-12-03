@@ -78,7 +78,7 @@ export default function SysAdminDashboard({ user, onLogout }) {
   const [testDataMsg, setTestDataMsg] = useState('')
 
   // Backups
-  const [backups, setBackups] = useState({ setUp: false, runs: [], lastSuccessAt: null, warning: false })
+  const [backups, setBackups] = useState({ setUp: false, runs: [], lastSuccessAt: null, maxAgeHours: 26, warning: false })
   const [backupsLoading, setBackupsLoading] = useState(false)
 
   // Login Activity
@@ -755,6 +755,18 @@ export default function SysAdminDashboard({ user, onLogout }) {
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
     if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
     return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
+  }
+
+  // Backend's BACKUP_MAX_AGE_HOURS, worded in days once it's a whole number
+  // of them (e.g. 96 -> "4 days") so a twice-weekly schedule doesn't read
+  // as a suspiciously large hour count.
+  const formatBackupAge = (hours) => {
+    if (!hours) return '26 hours'
+    if (hours % 24 === 0) {
+      const days = hours / 24
+      return `${days} day${days === 1 ? '' : 's'}`
+    }
+    return `${hours} hour${hours === 1 ? '' : 's'}`
   }
 
   return (
@@ -1806,7 +1818,7 @@ export default function SysAdminDashboard({ user, onLogout }) {
                       <div style={{ background: '#FDE8EC', border: '1px solid #F5C0CC', borderRadius: 8, padding: '14px 16px', marginBottom: 16, fontSize: 13, color: '#C47A8A', fontWeight: 600 }}>
                         {backups.runs[0]?.status === 'failed'
                           ? 'The most recent backup run failed.'
-                          : 'No successful backup in the last 26 hours.'}
+                          : `Last successful backup is more than ${formatBackupAge(backups.maxAgeHours)} old.`}
                       </div>
                     )}
 

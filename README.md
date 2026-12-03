@@ -45,6 +45,7 @@ Copy backend/.env.example to backend/.env and fill in values.
 - PAYFLEX_AUTH_URL — defaults to the sandbox auth endpoint, https://auth-uat.payflex.co.za/auth/merchant; use https://auth.payflex.co.za/auth/merchant in production
 - PAYFLEX_AUDIENCE — defaults to the sandbox audience, https://auth-dev.payflex.co.za; use https://auth-production.payflex.co.za in production
 - BACKUP_REPORT_TOKEN — shared secret backend/scripts/backup.sh sends as a Bearer token when it reports each backup run to POST /api/system/backups/report. Leave unset to disable that endpoint entirely.
+- BACKUP_MAX_AGE_HOURS — how many hours without a successful backup counts as overdue, used by the Security page alert, the Backups page warning and the Security health card. Defaults to 26; an invalid (non-positive or non-numeric) value falls back to 26 with a warning logged. Set this to match the real backup schedule - e.g. 96 for backups that run twice a week rather than daily.
 - RATE_LIMIT_* — tunes the rate limit tiers below without a deploy; see "Rate limiting" for each one's name and default.
 - SSL_CHECK_HOST — hostname the sysadmin Security page connects to over TLS to read the certificate's days-until-expiry; defaults to hairbyher.co.za.
 
@@ -94,6 +95,7 @@ Render's free Postgres plan has no shell access to run `pg_dump` or cron against
 2. On the database server, add a crontab entry that sets `DATABASE_URL`, `BACKUP_REPORT_TOKEN` (same value as above) and `REPORT_URL` (the backend's `/api/system/backups/report` URL), then runs `backend/scripts/backup.sh` - see the comments at the top of that script for the exact variables and an example crontab line.
 3. Also set `UPLOAD_DIR` on that same crontab line (matching the backend's own `UPLOAD_DIR`) so uploaded images/videos are archived alongside the database dump on every run, not just the database itself.
 4. Optionally set `RCLONE_REMOTE` too, for an offsite copy of each backup (database dump and uploads archive) via `rclone`.
+5. If backups don't run daily, set `BACKUP_MAX_AGE_HOURS` on the backend to match the real schedule (e.g. 96 for twice-weekly backups) so the overdue warning doesn't fire between runs that are expected to be more than a day apart.
 
 ## Security
 
@@ -161,7 +163,7 @@ On the customer site, a product that's fully on sale shows a red "SAVE R X.XX" b
 
 **Managing pre-order products** - the Pre-orders page's "Pre-order products" tab (next to "Customer pre-orders"), grouped by section, is where you add one or several products to pre-order at once (search, tick, then set each one's deposit and an optional expected arrival date before saving them all together), edit or remove one, or select several to remove at once - the exact same fields as the Pre-order checkbox on that product's own Edit form, so whichever one you use, the other always shows the same thing. Taking a product off pre-order only stops new ones; anyone who's already placed one keeps theirs exactly as it was.
 
-The sysadmin Backups page reads only what the script reports - it shows "Backups aren't set up on this server yet" until the first run reports in, and a warning if the last successful backup is over 26 hours old or the most recent run failed.
+The sysadmin Backups page reads only what the script reports - it shows "Backups aren't set up on this server yet" until the first run reports in, and a warning if the last successful backup is older than `BACKUP_MAX_AGE_HOURS` (26 hours by default) or the most recent run failed.
 
 ## Admin navigation and refresh
 

@@ -6,6 +6,7 @@ const { pool } = require('../../db')
 const { alertIfDue } = require('./events')
 const { getSslDaysRemaining } = require('./sslCheck')
 const { getDiskUsage } = require('./diskUsage')
+const { BACKUP_MAX_AGE_HOURS } = require('./backupConfig')
 
 const checkSecurityAlerts = async (uploadDir) => {
   try {
@@ -52,7 +53,7 @@ const checkSecurityAlerts = async (uploadDir) => {
     )
     const lastAt = lastSuccess.rows[0]?.started_at
     const hoursSince = lastAt ? (Date.now() - new Date(lastAt).getTime()) / (1000 * 60 * 60) : null
-    if (hoursSince === null || hoursSince > 26) {
+    if (hoursSince === null || hoursSince > BACKUP_MAX_AGE_HOURS) {
       await alertIfDue(
         'Backups are overdue',
         lastAt
