@@ -105,7 +105,7 @@ async function applyPreorderOutcome(client, payment) {
   }
 
   await client.query(
-    `UPDATE preorders SET amount_paid = $1, status = $2, promised_by_date = $3 WHERE id = $4`,
+    `UPDATE preorders SET amount_paid = $1, status = $2, promised_by_date = $3, updated_at = NOW() WHERE id = $4`,
     [amountPaid.toFixed(2), status, promisedByDate, preorder.id]
   )
 

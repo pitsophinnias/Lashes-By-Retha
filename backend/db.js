@@ -450,6 +450,17 @@ const createTables = async () => {
     ALTER TABLE notifications ADD COLUMN IF NOT EXISTS preorder_id INTEGER REFERENCES preorders(id);
   `)
 
+  // updated_at wasn't tracked on preorders until the business-reports
+  // feature needed to know *when* a pre-order became collected/cancelled/
+  // refunded (there's no dedicated timestamp for those, unlike arrived_at/
+  // dispatched_at) - every status-changing route now bumps it. Backfilled
+  // once, best-effort, from the closest thing each existing row already
+  // has; only ever fills NULLs, so it's safe to run again.
+  await pool.query(`ALTER TABLE preorders ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ`)
+  await pool.query(`
+    UPDATE preorders SET updated_at = COALESCE(dispatched_at, arrived_at, created_at) WHERE updated_at IS NULL
+  `)
+
   // Seed courses if none exist, using the same ids and values as the
   // hard-coded CLASSES list both frontends used before this table existed.
   const { rows: courseRows } = await pool.query('SELECT COUNT(*) FROM courses')
@@ -984,6 +995,25 @@ const createTables = async () => {
   if (productImageBackfillRows.length > 0) {
     console.log(`Product images backfill: ${productImageBackfillRows.length} product(s) given a product_images row for their existing photo`)
   }
+
+  // Business reports (monthly/quarterly/yearly). A report is computed once
+  // its period has ended and saved here, so later data corrections never
+  // silently change a past report - see backend/src/reports/. generated_by
+  // is NULL for the scheduler's own runs, and the sysadmin's user id for a
+  // manual regenerate.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS report_snapshots (
+      id SERIAL PRIMARY KEY,
+      period_type VARCHAR(10) NOT NULL,
+      period_key VARCHAR(20) NOT NULL,
+      data JSONB NOT NULL,
+      generated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      generated_by INTEGER REFERENCES users(id),
+      UNIQUE (period_type, period_key)
+    );
+    ALTER TABLE notifications ADD COLUMN IF NOT EXISTS report_period_type VARCHAR(10);
+    ALTER TABLE notifications ADD COLUMN IF NOT EXISTS report_period_key VARCHAR(20);
+  `)
 
   console.log('Database tables ready')
 }

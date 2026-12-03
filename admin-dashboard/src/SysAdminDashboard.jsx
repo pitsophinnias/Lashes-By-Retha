@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { SYSADMIN_PAGE_TITLES, SYSADMIN_PATH_TO_PAGE, pageForSysadminPath, pathForSysadminPage } from './router.js'
+import ReportsPage from './ReportsPage.jsx'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:3002'
 
@@ -712,6 +713,7 @@ export default function SysAdminDashboard({ user, onLogout }) {
     { label: 'Errors', value: 'errors' },
     { label: 'Test Data', value: 'testData' },
     { label: 'Backups', value: 'backups' },
+    { label: 'Reports', value: 'reports' },
     { label: 'Login Activity', value: 'loginActivity' },
     { label: 'Security', value: 'security', badge: securityAlertCount },
     { label: 'Settings', value: 'settings' },
@@ -728,6 +730,7 @@ export default function SysAdminDashboard({ user, onLogout }) {
     errors: 'Errors',
     testData: 'Test Data',
     backups: 'Backups',
+    reports: 'Reports',
     loginActivity: 'Login Activity',
     security: 'Security',
     settings: 'Settings',
@@ -1793,6 +1796,9 @@ export default function SysAdminDashboard({ user, onLogout }) {
                 </div>
               </div>
             )}
+
+            {/* Reports */}
+            {activePage === 'reports' && <ReportsPage role="sysadmin" />}
 
             {/* Backups */}
             {activePage === 'backups' && (

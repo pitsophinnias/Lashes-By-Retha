@@ -62,6 +62,10 @@ const { logSecurityEvent, alertIfDue, cleanupSecurityEvents, SEVERITY } = requir
 const { checkSecurityAlerts } = require('./src/security/alerts')
 const { BACKUP_MAX_AGE_HOURS } = require('./src/security/backupConfig')
 const { getSslDaysRemaining } = require('./src/security/sslCheck')
+const reportPeriods = require('./src/reports/periods')
+const { computeReportData, computeLiveCurrentMonth } = require('./src/reports/calculate')
+const { buildReportCsv } = require('./src/reports/csv')
+const { reportReadyTitle, generateSnapshotIfMissing, generateMissingSnapshots } = require('./src/reports/scheduler')
 const { getDiskUsage } = require('./src/security/diskUsage')
 
 const app = express()
@@ -338,11 +342,12 @@ const UPLOAD_ITEM_TYPES = ['products', 'classes', 'categories']
 // orderId/studentId/preorderId (optional) tag a notification to the order,
 // student or pre-order it came from, so it can be hidden from owner/staff
 // along with the rest of that test row's data - see canIncludeTestData.
-const addNotification = async (type, title, message, { orderId, studentId, preorderId } = {}) => {
+const addNotification = async (type, title, message, { orderId, studentId, preorderId, reportPeriodType, reportPeriodKey } = {}) => {
   try {
     await pool.query(
-      'INSERT INTO notifications (type, title, message, order_id, student_id, preorder_id) VALUES ($1, $2, $3, $4, $5, $6)',
-      [type, title, message, orderId || null, studentId || null, preorderId || null]
+      `INSERT INTO notifications (type, title, message, order_id, student_id, preorder_id, report_period_type, report_period_key)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [type, title, message, orderId || null, studentId || null, preorderId || null, reportPeriodType || null, reportPeriodKey || null]
     )
   } catch (err) {
     console.error('Failed to add notification:', err.message)
@@ -636,6 +641,24 @@ setInterval(cleanupSessions, 24 * 60 * 60 * 1000)
 // so it's swept periodically here instead.
 setInterval(() => checkSecurityAlerts(UPLOAD_DIR), 5 * 60 * 1000)
 setInterval(cleanupSecurityEvents, 24 * 60 * 60 * 1000)
+
+// ── Business reports: generate any still-missing snapshot once its period
+// has ended (checked hourly - a snapshot itself never changes once saved,
+// so there's no harm in a report appearing up to an hour after its period
+// actually ends). See backend/src/reports/.
+const runReportScheduler = async () => {
+  try {
+    await generateMissingSnapshots(pool, {
+      notify: async (type, key) => {
+        await addNotification('report', reportReadyTitle(type, key), 'View it on the Reports page.',
+          { reportPeriodType: type, reportPeriodKey: key })
+      },
+    })
+  } catch (err) {
+    console.error('Report snapshot generation failed:', err.message)
+  }
+}
+setInterval(runReportScheduler, 60 * 60 * 1000)
 
 // ── Health check ──────────────────────────────────────────────────────────────
 app.get('/api/health', (req, res) => {
@@ -3187,12 +3210,12 @@ app.post('/api/admin/preorders/mark-arrived', authenticate, requireRole('sysadmi
     let result
     if (productId) {
       result = await pool.query(
-        `UPDATE preorders SET status = 'arrived', arrived_at = NOW() WHERE product_id = $1 AND status = 'deposit_paid' RETURNING id`,
+        `UPDATE preorders SET status = 'arrived', arrived_at = NOW(), updated_at = NOW() WHERE product_id = $1 AND status = 'deposit_paid' RETURNING id`,
         [productId]
       )
     } else if (id) {
       result = await pool.query(
-        `UPDATE preorders SET status = 'arrived', arrived_at = NOW() WHERE id = $1 AND status = 'deposit_paid' RETURNING id`,
+        `UPDATE preorders SET status = 'arrived', arrived_at = NOW(), updated_at = NOW() WHERE id = $1 AND status = 'deposit_paid' RETURNING id`,
         [id]
       )
     } else {
@@ -3217,7 +3240,7 @@ app.patch('/api/admin/preorders/:id/dispatch', authenticate, requireRole('sysadm
       return res.status(400).json({ error: 'A pre-order can only be dispatched once it is paid in full.' })
     }
     await pool.query(
-      `UPDATE preorders SET status = 'dispatched', dispatched_at = NOW(), courier_tracking = $1 WHERE id = $2`,
+      `UPDATE preorders SET status = 'dispatched', dispatched_at = NOW(), updated_at = NOW(), courier_tracking = $1 WHERE id = $2`,
       [(courierTracking || '').trim() || null, preorder.id]
     )
     if (preorder.order_id) {
@@ -3239,7 +3262,7 @@ app.patch('/api/admin/preorders/:id/collect', authenticate, requireRole('sysadmi
     if (preorder.status !== 'paid_in_full') {
       return res.status(400).json({ error: 'A pre-order can only be collected once it is paid in full.' })
     }
-    await pool.query(`UPDATE preorders SET status = 'collected' WHERE id = $1`, [preorder.id])
+    await pool.query(`UPDATE preorders SET status = 'collected', updated_at = NOW() WHERE id = $1`, [preorder.id])
     if (preorder.order_id) {
       await pool.query(`UPDATE orders SET status = 'confirmed' WHERE id = $1 AND status != 'confirmed'`, [preorder.order_id])
     }
@@ -3257,7 +3280,7 @@ app.patch('/api/admin/preorders/:id/collect', authenticate, requireRole('sysadmi
 app.patch('/api/admin/preorders/:id/cancel', authenticate, requireRole('sysadmin', 'owner'), async (req, res) => {
   try {
     const result = await pool.query(
-      `UPDATE preorders SET status = 'cancelled' WHERE id = $1 AND status NOT IN ('dispatched', 'collected') RETURNING id`,
+      `UPDATE preorders SET status = 'cancelled', updated_at = NOW() WHERE id = $1 AND status NOT IN ('dispatched', 'collected') RETURNING id`,
       [req.params.id]
     )
     if (result.rows.length === 0) return res.status(400).json({ error: 'This pre-order cannot be cancelled.' })
@@ -3272,7 +3295,7 @@ app.patch('/api/admin/preorders/:id/cancel', authenticate, requireRole('sysadmin
 app.patch('/api/admin/preorders/:id/refund', authenticate, requireRole('sysadmin', 'owner'), async (req, res) => {
   try {
     const result = await pool.query(
-      `UPDATE preorders SET status = 'refunded' WHERE id = $1 AND status NOT IN ('dispatched', 'collected') RETURNING id`,
+      `UPDATE preorders SET status = 'refunded', updated_at = NOW() WHERE id = $1 AND status NOT IN ('dispatched', 'collected') RETURNING id`,
       [req.params.id]
     )
     if (result.rows.length === 0) return res.status(400).json({ error: 'This pre-order cannot be marked refunded.' })
@@ -5518,6 +5541,123 @@ app.post('/api/categories/product/:productId', authenticate, requireRole('sysadm
   }
 })
 
+// ── Business reports ─────────────────────────────────────────────────────────
+// Owner and sysadmin only - staff never sees the Reports page, and that's
+// enforced here too, not just by hiding the nav link. See backend/src/reports/.
+const REPORT_TYPES = ['month', 'quarter', 'year']
+const isValidReportPeriodKey = (type, key) => {
+  try {
+    reportPeriods.rangeFor(type, key)
+    return true
+  } catch {
+    return false
+  }
+}
+// Generates+saves a snapshot if one doesn't exist yet (same as the hourly
+// scheduler would) and fires the one "report is ready" notification for it
+// - so viewing the Reports page right after a period ends, before the next
+// hourly tick, behaves identically to waiting for the scheduler.
+const ensureReportSnapshot = async (type, key) => {
+  const result = await generateSnapshotIfMissing(pool, type, key)
+  if (result.created) {
+    await addNotification('report', reportReadyTitle(type, key), 'View it on the Reports page.',
+      { reportPeriodType: type, reportPeriodKey: key })
+  }
+  return result.data
+}
+
+app.get('/api/admin/reports', authenticate, requireRole('sysadmin', 'owner'), async (req, res) => {
+  if (!REPORT_TYPES.includes(req.query.type)) {
+    return res.status(400).json({ error: 'type must be one of month, quarter, year' })
+  }
+  const type = req.query.type
+  try {
+    const result = await pool.query(
+      `SELECT period_key, generated_at FROM report_snapshots WHERE period_type = $1 ORDER BY period_key DESC`,
+      [type]
+    )
+    res.json(result.rows.map(r => ({
+      periodKey: r.period_key,
+      label: reportPeriods.labelFor(type, r.period_key),
+      generatedAt: r.generated_at,
+    })))
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to list reports' })
+    await logError('GET /api/admin/reports', err, req)
+  }
+})
+
+app.get('/api/admin/reports/live/current-month', authenticate, requireRole('sysadmin', 'owner'), async (req, res) => {
+  try {
+    res.json(await computeLiveCurrentMonth(pool))
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to compute the live report' })
+    await logError('GET /api/admin/reports/live/current-month', err, req)
+  }
+})
+
+app.get('/api/admin/reports/:type/:key', authenticate, requireRole('sysadmin', 'owner'), async (req, res) => {
+  const { type, key } = req.params
+  if (!REPORT_TYPES.includes(type) || !isValidReportPeriodKey(type, key)) {
+    return res.status(400).json({ error: 'Unknown report period' })
+  }
+  if (!reportPeriods.hasPeriodEnded(type, key)) {
+    return res.status(400).json({ error: 'This period has not ended yet - use the live current-month report instead.' })
+  }
+  try {
+    res.json(await ensureReportSnapshot(type, key))
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load report' })
+    await logError('GET /api/admin/reports/:type/:key', err, req)
+  }
+})
+
+app.get('/api/admin/reports/:type/:key/csv', authenticate, requireRole('sysadmin', 'owner'), async (req, res) => {
+  const { type, key } = req.params
+  if (!REPORT_TYPES.includes(type) || !isValidReportPeriodKey(type, key)) {
+    return res.status(400).json({ error: 'Unknown report period' })
+  }
+  if (!reportPeriods.hasPeriodEnded(type, key)) {
+    return res.status(400).json({ error: 'This period has not ended yet.' })
+  }
+  try {
+    const data = await ensureReportSnapshot(type, key)
+    res.set('Content-Type', 'text/csv; charset=utf-8')
+    res.set('Content-Disposition', `attachment; filename="report-${type}-${key}.csv"`)
+    res.send(buildReportCsv(data))
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to generate CSV' })
+    await logError('GET /api/admin/reports/:type/:key/csv', err, req)
+  }
+})
+
+// Sysadmin only (not owner) - e.g. after fixing bad data, so a past report
+// reflects reality. Always overwrites the saved snapshot, even if one
+// already exists.
+app.post('/api/admin/reports/:type/:key/regenerate', authenticate, requireRole('sysadmin'), async (req, res) => {
+  const { type, key } = req.params
+  if (!REPORT_TYPES.includes(type) || !isValidReportPeriodKey(type, key)) {
+    return res.status(400).json({ error: 'Unknown report period' })
+  }
+  if (!reportPeriods.hasPeriodEnded(type, key)) {
+    return res.status(400).json({ error: 'This period has not ended yet.' })
+  }
+  try {
+    const data = await computeReportData(pool, type, key)
+    await pool.query(
+      `INSERT INTO report_snapshots (period_type, period_key, data, generated_at, generated_by)
+       VALUES ($1, $2, $3, NOW(), $4)
+       ON CONFLICT (period_type, period_key) DO UPDATE SET data = $3, generated_at = NOW(), generated_by = $4`,
+      [type, key, JSON.stringify(data), req.user.id]
+    )
+    await addAuditLog(req.user.id, req.user.username, 'REPORT_REGENERATED', `Regenerated the ${type} report for ${key}`, req.ip)
+    res.json(data)
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to regenerate report' })
+    await logError('POST /api/admin/reports/:type/:key/regenerate', err, req)
+  }
+})
+
 // ── Notifications ─────────────────────────────────────────────────────────────
 // A notification tagged with a test order/student (see addNotification) is
 // excluded the same way the order/student itself is - unless the caller is
@@ -5575,10 +5715,11 @@ app.get('/api/notifications', authenticate, async (req, res) => {
     res.json(result.rows.map(r => ({
       id: r.id, type: r.type, title: r.title,
       message: r.message, read: r.read, createdAt: r.created_at,
-      // Only certificate_cleared actually needs this today (the Dashboard
-      // toast re-fetches that one student to build its WhatsApp message) -
-      // harmless to include on every row rather than special-casing it.
+      // Only certificate_cleared/report notifications actually need these
+      // today - harmless to include on every row rather than special-casing it.
       studentId: r.student_id,
+      reportPeriodType: r.report_period_type,
+      reportPeriodKey: r.report_period_key,
     })))
   } catch {
     res.json([])
@@ -5649,6 +5790,7 @@ const start = async () => {
   await cleanupSessions()
   await cleanupSecurityEvents()
   checkSecurityAlerts(UPLOAD_DIR)
+  runReportScheduler()
   server = app.listen(PORT, HOST, () => {
     console.log(`Lashes By Retha backend listening on ${HOST}:${PORT}`)
   })

@@ -13,6 +13,7 @@ export const PAGE_TO_PATH = {
   training: '/lash-training',
   images: '/image-management',
   content: '/website-content',
+  reports: '/reports',
   notifications: '/notifications',
   settings: '/settings',
 }
@@ -29,6 +30,7 @@ export const PAGE_TITLES = {
   training: 'Lash Training',
   images: 'Image Management',
   content: 'Website Content',
+  reports: 'Reports',
   notifications: 'Notifications',
   settings: 'Settings',
 }
@@ -36,7 +38,7 @@ export const PAGE_TITLES = {
 // Staff can't see several owner-only pages at all (see the sidebar's own
 // role filter) - a staff session landing on one of those via a typed or
 // bookmarked URL falls back to Dashboard, the same as a totally unknown path.
-const STAFF_ONLY_PAGES = new Set(['products', 'images', 'training', 'content', 'preorders'])
+const STAFF_ONLY_PAGES = new Set(['products', 'images', 'training', 'content', 'preorders', 'reports'])
 export const isPageVisibleToRole = (page, role) => !(role === 'staff' && STAFF_ONLY_PAGES.has(page))
 
 export const pageForPath = (pathname, role) => {
@@ -67,6 +69,7 @@ export const SYSADMIN_PAGE_TO_PATH = {
   errors: '/sysadmin/errors',
   testData: '/sysadmin/test-data',
   backups: '/sysadmin/backups',
+  reports: '/sysadmin/reports',
   loginActivity: '/sysadmin/login-activity',
   security: '/sysadmin/security',
   settings: '/sysadmin/settings',
@@ -87,6 +90,7 @@ export const SYSADMIN_PAGE_TITLES = {
   errors: 'Errors',
   testData: 'Test Data',
   backups: 'Backups',
+  reports: 'Reports',
   loginActivity: 'Login Activity',
   security: 'Security',
   settings: 'Settings',

@@ -10,6 +10,7 @@ import MessageCustomerPanel from './MessageCustomerPanel.jsx'
 import StudentDatesDialog from './StudentDatesDialog.jsx'
 import RecordPaymentDialog from './RecordPaymentDialog.jsx'
 import PreorderProductDialog from './PreorderProductDialog.jsx'
+import ReportsPage from './ReportsPage.jsx'
 import { whatsappLink } from './messaging/channels.js'
 import {
   buildOrderTemplateData, buildPreorderTemplateData, buildStudentTemplateData,
@@ -3305,6 +3306,7 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                 { label: 'Lash Training', value: 'training' },
                 { label: 'Website Content', value: 'content' },
                 { label: 'Pre-orders', value: 'preorders' },
+                { label: 'Reports', value: 'reports' },
               ] : []),
               { label: 'Orders', value: 'orders' },
               { label: 'Notifications', value: 'notifications' },
@@ -3581,6 +3583,35 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                     </div>
                     <img src="/logo.png" alt="Hair By Her" style={{ height: 52, width: 'auto', mixBlendMode: 'lighten', opacity: 0.6 }} />
                   </div>
+
+                  {/* New report ready */}
+                  {user?.role !== 'staff' && notifications.filter((n) => n.type === 'report' && !n.read).length > 0 && (
+                    <div style={{ background: '#FDF2F5', border: '1px solid #EDD5DB', borderRadius: 12, padding: '14px 18px', marginBottom: 24 }}>
+                      {notifications.filter((n) => n.type === 'report' && !n.read).slice(0, 3).map((n) => (
+                        <div key={n.id} style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '6px 0' }}>
+                          <div style={{ fontSize: 13, fontWeight: 600, color: '#2C1A20' }}>{n.title}</div>
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <button
+                              className="upload-btn"
+                              onClick={() => {
+                                window.history.pushState(null, '', `/reports?reportTab=${n.reportPeriodType}&reportKey=${n.reportPeriodKey}`)
+                                setActivePage('reports')
+                                markOneRead(n.id)
+                              }}
+                            >
+                              View report
+                            </button>
+                            <button
+                              style={{ background: 'none', border: 'none', color: '#9A8A8E', fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}
+                              onClick={() => markOneRead(n.id)}
+                            >
+                              Dismiss
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Stats row */}
                   <div className="admin-stat-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 16, marginBottom: 24 }}>
@@ -6150,6 +6181,8 @@ function AppInner({ user, onLogout, onSessionExpired, onUnsavedChanges }) {
                 </div>
               )
             })()}
+
+            {activePage === 'reports' && user?.role !== 'staff' && <ReportsPage role={user?.role} />}
 
             {activePage === 'content' && user?.role !== 'staff' && (() => {
               const errorFor = (path) => contentFieldErrors[path]
