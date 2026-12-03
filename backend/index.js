@@ -60,6 +60,7 @@ const {
 } = require('./src/security/rateLimits')
 const { logSecurityEvent, alertIfDue, cleanupSecurityEvents, SEVERITY } = require('./src/security/events')
 const { checkSecurityAlerts } = require('./src/security/alerts')
+const { BACKUP_MAX_AGE_HOURS } = require('./src/security/backupConfig')
 const { getSslDaysRemaining } = require('./src/security/sslCheck')
 const { getDiskUsage } = require('./src/security/diskUsage')
 
@@ -1065,7 +1066,7 @@ app.post('/api/system/backups/report', async (req, res) => {
 
 // Backups page (sysadmin only): the last 30 runs, when the last successful
 // one was, and whether a warning banner should show (no successful backup
-// within the last 26 hours, or the most recent run failed outright).
+// within BACKUP_MAX_AGE_HOURS, or the most recent run failed outright).
 app.get('/api/admin/backups', authenticate, requireRole('sysadmin'), async (req, res) => {
   try {
     const [runsResult, lastSuccessResult] = await Promise.all([
@@ -1076,7 +1077,7 @@ app.get('/api/admin/backups', authenticate, requireRole('sysadmin'), async (req,
     const lastSuccessAt = lastSuccessResult.rows[0]?.started_at || null
     const hoursSinceLastSuccess = lastSuccessAt ? (Date.now() - new Date(lastSuccessAt).getTime()) / (1000 * 60 * 60) : null
     const lastRunFailed = setUp && runsResult.rows[0].status === 'failed'
-    const lastSuccessStale = hoursSinceLastSuccess === null || hoursSinceLastSuccess > 26
+    const lastSuccessStale = hoursSinceLastSuccess === null || hoursSinceLastSuccess > BACKUP_MAX_AGE_HOURS
     res.json({
       setUp,
       runs: runsResult.rows.map(r => ({
@@ -1084,6 +1085,7 @@ app.get('/api/admin/backups', authenticate, requireRole('sysadmin'), async (req,
         sizeBytes: r.size_bytes, location: r.location, message: r.message,
       })),
       lastSuccessAt,
+      maxAgeHours: BACKUP_MAX_AGE_HOURS,
       warning: setUp && (lastRunFailed || lastSuccessStale),
     })
   } catch (err) {
