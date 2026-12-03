@@ -4,6 +4,7 @@ const path = require('node:path')
 const http = require('node:http')
 const jwt = require('jsonwebtoken')
 const { createTestSessionId } = require('./helpers/session')
+const reportPeriods = require('../src/reports/periods')
 
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') })
 process.env.PORT = '4036'
@@ -167,12 +168,36 @@ test('GET an ended period with no snapshot yet generates and saves one, with no 
   assert.strictEqual(rows2.rows.length, 1) // still only one row
 })
 
-test('viewing a just-generated report creates exactly one "report ready" notification, not one per view', async () => {
+test('generating an old (not the most recently ended) period\'s snapshot never creates a notification', async () => {
   await pool.query(`DELETE FROM notifications WHERE report_period_type = 'month' AND report_period_key = '2025-03'`)
   await request('GET', '/api/admin/reports/month/2025-03', undefined, headersFor(ownerUser, 'owner'))
   await request('GET', '/api/admin/reports/month/2025-03', undefined, headersFor(ownerUser, 'owner'))
   const rows = await pool.query(`SELECT COUNT(*) FROM notifications WHERE report_period_type = 'month' AND report_period_key = '2025-03'`)
+  assert.strictEqual(parseInt(rows.rows[0].count, 10), 0)
+})
+
+test('generating the most recently ended month\'s snapshot creates exactly one "report ready" notification, not one per view', async () => {
+  const key = reportPeriods.mostRecentlyEndedPeriodKey('month', new Date())
+  await pool.query(`DELETE FROM notifications WHERE report_period_type = 'month' AND report_period_key = $1`, [key])
+  await pool.query(`DELETE FROM report_snapshots WHERE period_type = 'month' AND period_key = $1`, [key])
+
+  const res1 = await request('GET', `/api/admin/reports/month/${key}`, undefined, headersFor(ownerUser, 'owner'))
+  assert.strictEqual(res1.status, 200)
+  const res2 = await request('GET', `/api/admin/reports/month/${key}`, undefined, headersFor(ownerUser, 'owner'))
+  assert.strictEqual(res2.status, 200)
+
+  const rows = await pool.query(`SELECT COUNT(*) FROM notifications WHERE report_period_type = 'month' AND report_period_key = $1`, [key])
   assert.strictEqual(parseInt(rows.rows[0].count, 10), 1)
+})
+
+test('regenerate never creates a notification, even for the most recently ended period', async () => {
+  const key = reportPeriods.mostRecentlyEndedPeriodKey('month', new Date())
+  await pool.query(`DELETE FROM notifications WHERE report_period_type = 'month' AND report_period_key = $1`, [key])
+  // Already exists from the test above, but regenerate must still never
+  // notify regardless of whether it's creating or overwriting.
+  await request('POST', `/api/admin/reports/month/${key}/regenerate`, undefined, headersFor(sysadminUser, 'sysadmin'))
+  const rows = await pool.query(`SELECT COUNT(*) FROM notifications WHERE report_period_type = 'month' AND report_period_key = $1`, [key])
+  assert.strictEqual(parseInt(rows.rows[0].count, 10), 0)
 })
 
 test('GET /api/admin/reports lists saved snapshots newest first, with a label and generatedAt', async () => {
@@ -224,4 +249,62 @@ test('regenerate on a period that has not ended yet is rejected with 400', async
   const futureMonth = `${new Date().getFullYear() + 5}-01`
   const res = await request('POST', `/api/admin/reports/month/${futureMonth}/regenerate`, undefined, headersFor(sysadminUser, 'sysadmin'))
   assert.strictEqual(res.status, 400)
+})
+
+// ── Notification visibility (owner and sysadmin only, never staff) ──────────
+
+test('a report-ready notification is visible to owner and sysadmin, but never to staff', async () => {
+  const staffCountBefore = (await request('GET', '/api/notifications/unread-count', undefined, headersFor(staffUser, 'staff'))).data.count
+  const ownerCountBefore = (await request('GET', '/api/notifications/unread-count', undefined, headersFor(ownerUser, 'owner'))).data.count
+
+  const inserted = await pool.query(
+    `INSERT INTO notifications (type, title, message, report_period_type, report_period_key)
+     VALUES ('report', 'Your Test Month report is ready', 'View it on the Reports page.', 'month', '2025-04')
+     RETURNING id`
+  )
+  const notificationId = inserted.rows[0].id
+
+  const ownerList = await request('GET', '/api/notifications', undefined, headersFor(ownerUser, 'owner'))
+  assert.ok(ownerList.data.some((n) => n.id === notificationId))
+
+  const sysadminList = await request('GET', '/api/notifications', undefined, headersFor(sysadminUser, 'sysadmin'))
+  assert.ok(sysadminList.data.some((n) => n.id === notificationId))
+
+  const staffList = await request('GET', '/api/notifications', undefined, headersFor(staffUser, 'staff'))
+  assert.ok(!staffList.data.some((n) => n.id === notificationId))
+
+  const staffCountAfter = (await request('GET', '/api/notifications/unread-count', undefined, headersFor(staffUser, 'staff'))).data.count
+  const ownerCountAfter = (await request('GET', '/api/notifications/unread-count', undefined, headersFor(ownerUser, 'owner'))).data.count
+  assert.strictEqual(staffCountAfter, staffCountBefore) // staff's count is unaffected
+  // >= rather than exactly +1: the background hourly/eager scheduler (see
+  // index.js's runReportScheduler) can independently create its own real
+  // report notification at any time while this suite runs - the one
+  // invariant under test is that owner's count reflects this notification
+  // at all, not an exact delta.
+  assert.ok(ownerCountAfter >= ownerCountBefore + 1)
+
+  await pool.query(`DELETE FROM notifications WHERE id = $1`, [notificationId])
+})
+
+test('staff cannot mark a report notification read, individually or via "mark all read" - owner can', async () => {
+  const inserted = await pool.query(
+    `INSERT INTO notifications (type, title, message, report_period_type, report_period_key)
+     VALUES ('report', 'Your Test Month report is ready', 'View it on the Reports page.', 'month', '2025-05')
+     RETURNING id`
+  )
+  const notificationId = inserted.rows[0].id
+
+  await request('PATCH', `/api/notifications/${notificationId}/read`, undefined, headersFor(staffUser, 'staff'))
+  let row = (await pool.query(`SELECT read FROM notifications WHERE id = $1`, [notificationId])).rows[0]
+  assert.strictEqual(row.read, false) // untouched by staff
+
+  await request('PATCH', '/api/notifications/read-all', undefined, headersFor(staffUser, 'staff'))
+  row = (await pool.query(`SELECT read FROM notifications WHERE id = $1`, [notificationId])).rows[0]
+  assert.strictEqual(row.read, false) // still untouched - staff's "mark all read" must not reach it
+
+  await request('PATCH', `/api/notifications/${notificationId}/read`, undefined, headersFor(ownerUser, 'owner'))
+  row = (await pool.query(`SELECT read FROM notifications WHERE id = $1`, [notificationId])).rows[0]
+  assert.strictEqual(row.read, true) // owner can mark it read
+
+  await pool.query(`DELETE FROM notifications WHERE id = $1`, [notificationId])
 })

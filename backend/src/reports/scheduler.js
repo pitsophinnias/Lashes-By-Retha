@@ -27,6 +27,21 @@ const reportReadyTitle = (type, key) => {
   return type === 'year' ? `Your ${label} yearly report is ready` : `Your ${label} report is ready`
 }
 
+// A freshly-created snapshot is only "new news" worth a notification when
+// it's the most recently ended period of its type AND it was generated
+// within a week of that period ending - otherwise it's either older
+// history being quietly backfilled (the first time this feature ever
+// runs, or someone opening a years-old report for the first time), or a
+// notification that's simply arrived too late to be useful. Regenerating
+// an existing snapshot never goes through this at all - see index.js's
+// regenerate route, which doesn't call notify in the first place.
+const NOTIFY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+const isEligibleToNotify = (type, key, now = new Date()) => {
+  if (key !== periods.mostRecentlyEndedPeriodKey(type, now)) return false
+  const { end } = periods.rangeFor(type, key)
+  return (now.getTime() - end.getTime()) <= NOTIFY_WINDOW_MS
+}
+
 // Computes and saves a snapshot only if one doesn't already exist for this
 // period - a later data correction never silently changes a saved report.
 // Returns the data either way (freshly computed, or the one already
@@ -71,11 +86,11 @@ async function generateMissingSnapshots(pool, { notify, now = new Date() } = {})
       const { data, created } = await generateSnapshotIfMissing(pool, type, key, now)
       if (created) {
         generated.push({ type, key })
-        if (notify) await notify(type, key, data)
+        if (notify && isEligibleToNotify(type, key, now)) await notify(type, key, data)
       }
     }
   }
   return { generated }
 }
 
-module.exports = { earliestRealDataDate, reportReadyTitle, generateSnapshotIfMissing, generateMissingSnapshots }
+module.exports = { earliestRealDataDate, reportReadyTitle, isEligibleToNotify, generateSnapshotIfMissing, generateMissingSnapshots }

@@ -186,6 +186,13 @@ const monthKeysIn = (type, key) => {
 
 const hasPeriodEnded = (type, key, now = new Date()) => rangeFor(type, key).end.getTime() <= now.getTime()
 
+// The most recently ended period of `type` as of `now` - the current
+// period (the one `now` falls in) hasn't ended yet, so this is just its
+// predecessor. Used to decide which freshly-generated snapshot, if any, is
+// "new news" worth a notification, as opposed to older history being
+// quietly backfilled.
+const mostRecentlyEndedPeriodKey = (type, now = new Date()) => previousPeriodKey(type, keyFromDate(type, now))
+
 // Every period key of `type`, in order, from the period containing
 // `sinceDate` up to (not including) the one `now` currently falls in.
 const listEndedPeriodKeys = (type, sinceDate, now = new Date()) => {
@@ -238,4 +245,5 @@ module.exports = {
   monthKeysIn,
   hasPeriodEnded,
   listEndedPeriodKeys,
+  mostRecentlyEndedPeriodKey,
 }

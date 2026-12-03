@@ -150,6 +150,12 @@ test('listEndedPeriodKeys: quarters, including one that crosses the calendar yea
   ])
 })
 
+test('mostRecentlyEndedPeriodKey: the current (not-yet-ended) period never counts, only the one before it', () => {
+  assert.strictEqual(periods.mostRecentlyEndedPeriodKey('month', new Date('2026-11-15T10:00:00Z')), '2026-10')
+  assert.strictEqual(periods.mostRecentlyEndedPeriodKey('quarter', new Date('2027-01-15T10:00:00Z')), 'FY2027-Q3') // currently in Q4 (Dec-Feb), Q3 (Sep-Nov) just ended
+  assert.strictEqual(periods.mostRecentlyEndedPeriodKey('year', new Date('2026-04-01T00:00:00Z')), 'FY2026') // currently in FY2027, FY2026 just ended
+})
+
 test('listEndedPeriodKeys: nothing has ended yet if "since" is still the current period', () => {
   const now = new Date('2026-06-15T00:00:00Z')
   assert.deepStrictEqual(periods.listEndedPeriodKeys('month', now, now), [])

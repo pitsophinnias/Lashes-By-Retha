@@ -65,7 +65,7 @@ const { getSslDaysRemaining } = require('./src/security/sslCheck')
 const reportPeriods = require('./src/reports/periods')
 const { computeReportData, computeLiveCurrentMonth } = require('./src/reports/calculate')
 const { buildReportCsv } = require('./src/reports/csv')
-const { reportReadyTitle, generateSnapshotIfMissing, generateMissingSnapshots } = require('./src/reports/scheduler')
+const { reportReadyTitle, isEligibleToNotify, generateSnapshotIfMissing, generateMissingSnapshots } = require('./src/reports/scheduler')
 const { getDiskUsage } = require('./src/security/diskUsage')
 
 const app = express()
@@ -5554,12 +5554,15 @@ const isValidReportPeriodKey = (type, key) => {
   }
 }
 // Generates+saves a snapshot if one doesn't exist yet (same as the hourly
-// scheduler would) and fires the one "report is ready" notification for it
-// - so viewing the Reports page right after a period ends, before the next
-// hourly tick, behaves identically to waiting for the scheduler.
+// scheduler would) and, only if it's newly-created *and* eligible (see
+// isEligibleToNotify - the most recently ended period of its type, within
+// a week of ending), fires the one "report is ready" notification for it -
+// so viewing the Reports page right after a period ends, before the next
+// hourly tick, behaves identically to waiting for the scheduler. Opening a
+// years-old report for the first time must never notify.
 const ensureReportSnapshot = async (type, key) => {
   const result = await generateSnapshotIfMissing(pool, type, key)
-  if (result.created) {
+  if (result.created && isEligibleToNotify(type, key)) {
     await addNotification('report', reportReadyTitle(type, key), 'View it on the Reports page.',
       { reportPeriodType: type, reportPeriodKey: key })
   }
@@ -5674,11 +5677,18 @@ const TEST_NOTIFICATION_EXCLUSION = `
 // them, the same way test data is excluded above.
 const SECURITY_NOTIFICATION_EXCLUSION = `AND notifications.type != 'security'`
 
+// Report-ready notifications are owner/sysadmin only - staff can't open
+// the Reports page, so they must never see, count, or be able to mark read
+// one of these either (whether through the list they're shown, or a
+// crafted direct call by id).
+const reportNotificationExclusionFor = (role) => (role === 'staff' ? `AND notifications.type != 'report'` : '')
+
 app.get('/api/notifications/archived', authenticate, async (req, res) => {
   try {
     const result = await pool.query(
       `SELECT * FROM notifications WHERE archived = TRUE
        ${SECURITY_NOTIFICATION_EXCLUSION}
+       ${reportNotificationExclusionFor(req.user.role)}
        ${(await canIncludeTestData(req)) ? '' : TEST_NOTIFICATION_EXCLUSION}
        ORDER BY created_at DESC LIMIT 100`
     )
@@ -5696,6 +5706,7 @@ app.get('/api/notifications/unread-count', authenticate, async (req, res) => {
     const result = await pool.query(
       `SELECT COUNT(*) FROM notifications WHERE read = FALSE AND archived = FALSE
        ${SECURITY_NOTIFICATION_EXCLUSION}
+       ${reportNotificationExclusionFor(req.user.role)}
        ${(await canIncludeTestData(req)) ? '' : TEST_NOTIFICATION_EXCLUSION}`
     )
     res.json({ count: parseInt(result.rows[0].count) })
@@ -5709,6 +5720,7 @@ app.get('/api/notifications', authenticate, async (req, res) => {
     const result = await pool.query(
       `SELECT * FROM notifications WHERE archived = FALSE
        ${SECURITY_NOTIFICATION_EXCLUSION}
+       ${reportNotificationExclusionFor(req.user.role)}
        ${(await canIncludeTestData(req)) ? '' : TEST_NOTIFICATION_EXCLUSION}
        ORDER BY created_at DESC LIMIT 50`
     )
@@ -5728,7 +5740,7 @@ app.get('/api/notifications', authenticate, async (req, res) => {
 
 app.patch('/api/notifications/read-all', authenticate, async (req, res) => {
   try {
-    await pool.query(`UPDATE notifications SET read = TRUE WHERE archived = FALSE ${SECURITY_NOTIFICATION_EXCLUSION}`)
+    await pool.query(`UPDATE notifications SET read = TRUE WHERE archived = FALSE ${SECURITY_NOTIFICATION_EXCLUSION} ${reportNotificationExclusionFor(req.user.role)}`)
     res.json({ success: true })
   } catch {
     res.status(500).json({ error: 'Failed to mark all read' })
@@ -5737,7 +5749,7 @@ app.patch('/api/notifications/read-all', authenticate, async (req, res) => {
 
 app.patch('/api/notifications/:id/read', authenticate, async (req, res) => {
   try {
-    await pool.query(`UPDATE notifications SET read = TRUE WHERE id = $1 ${SECURITY_NOTIFICATION_EXCLUSION}`, [req.params.id])
+    await pool.query(`UPDATE notifications SET read = TRUE WHERE id = $1 ${SECURITY_NOTIFICATION_EXCLUSION} ${reportNotificationExclusionFor(req.user.role)}`, [req.params.id])
     res.json({ success: true })
   } catch {
     res.status(500).json({ error: 'Failed to mark read' })
