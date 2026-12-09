@@ -18,6 +18,11 @@ const pool = new Pool({
   ssl: isLocalDb ? false : { rejectUnauthorized: false },
 })
 
+// Idle clients can error (e.g. Postgres restarts); log it, don't crash.
+pool.on('error', (err) => {
+  console.error('Postgres pool error (idle client):', err.message)
+})
+
 const createTables = async () => {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS categories (

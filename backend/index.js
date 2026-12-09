@@ -599,7 +599,6 @@ const archiveOldNotifications = async () => {
   }
 }
 
-setInterval(archiveOldNotifications, 60 * 60 * 1000)
 
 // ── Auto-archive orders older than 7 days ────────────────────────────────────
 // A paid-but-unconfirmed order is never archived - Retha still has to pack
@@ -620,13 +619,10 @@ const archiveOldOrders = async () => {
   }
 }
 
-setInterval(archiveOldOrders, 60 * 60 * 1000)
 
 // ── Error log cleanup ────────────────────────────────────────────────────────
-setInterval(cleanupErrorLog, 24 * 60 * 60 * 1000)
 
 // ── Session cleanup ──────────────────────────────────────────────────────────
-setInterval(cleanupSessions, 24 * 60 * 60 * 1000)
 
 // ── Security events: alerts + 90-day retention ───────────────────────────────
 // Event-triggered alerts (username lockout, payment hash/signature
@@ -634,8 +630,6 @@ setInterval(cleanupSessions, 24 * 60 * 60 * 1000)
 // based (failed-login rate, repeat rate-limit IPs, server error rate,
 // backups, SSL, disk) is only ever knowable by looking back over a window,
 // so it's swept periodically here instead.
-setInterval(() => checkSecurityAlerts(UPLOAD_DIR), 5 * 60 * 1000)
-setInterval(cleanupSecurityEvents, 24 * 60 * 60 * 1000)
 
 // ── Health check ──────────────────────────────────────────────────────────────
 app.get('/api/health', (req, res) => {
@@ -5639,19 +5633,73 @@ app.use((err, req, res, next) => {
 })
 
 // ── Start server ──────────────────────────────────────────────────────────────
+// Fail loudly: a half-started process (no listener) must never stay alive, or
+// PM2 reports it "online" while the port is dead. Exit so PM2 restarts it.
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled promise rejection, exiting:', reason)
+  process.exit(1)
+})
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception, exiting:', err)
+  process.exit(1)
+})
+
+const DB_WAIT_ATTEMPTS = 10
+const DB_WAIT_DELAY_MS = 3000
+
+const waitForDatabase = async () => {
+  for (let attempt = 1; attempt <= DB_WAIT_ATTEMPTS; attempt++) {
+    try {
+      await pool.query('SELECT 1')
+      console.log(`Database ready (attempt ${attempt}/${DB_WAIT_ATTEMPTS})`)
+      return
+    } catch (err) {
+      console.error(`Database not ready (attempt ${attempt}/${DB_WAIT_ATTEMPTS}): ${err.message}`)
+      if (attempt < DB_WAIT_ATTEMPTS) {
+        await new Promise((resolve) => setTimeout(resolve, DB_WAIT_DELAY_MS))
+      }
+    }
+  }
+  console.error(`Database still unreachable after ${DB_WAIT_ATTEMPTS} attempts, exiting`)
+  process.exit(1)
+}
+
+// Timers only start once the database is confirmed ready and the server is
+// listening, so they can never keep a half-started process alive.
+const startTimers = () => {
+  setInterval(archiveOldNotifications, 60 * 60 * 1000)
+  setInterval(archiveOldOrders, 60 * 60 * 1000)
+  setInterval(cleanupErrorLog, 24 * 60 * 60 * 1000)
+  setInterval(cleanupSessions, 24 * 60 * 60 * 1000)
+  // Threshold-based security alerts are swept periodically (see above).
+  setInterval(() => checkSecurityAlerts(UPLOAD_DIR), 5 * 60 * 1000)
+  setInterval(cleanupSecurityEvents, 24 * 60 * 60 * 1000)
+}
+
 let server
 const start = async () => {
-  await createTables()
-  await backfillTestData()
-  await archiveOldNotifications()
-  await archiveOldOrders()
-  await cleanupErrorLog()
-  await cleanupSessions()
-  await cleanupSecurityEvents()
-  checkSecurityAlerts(UPLOAD_DIR)
-  server = app.listen(PORT, HOST, () => {
-    console.log(`Lashes By Retha backend listening on ${HOST}:${PORT}`)
-  })
+  try {
+    await waitForDatabase()
+    await createTables()
+    await backfillTestData()
+    await archiveOldNotifications()
+    await archiveOldOrders()
+    await cleanupErrorLog()
+    await cleanupSessions()
+    await cleanupSecurityEvents()
+    checkSecurityAlerts(UPLOAD_DIR)
+    server = app.listen(PORT, HOST, () => {
+      console.log(`Lashes By Retha backend listening on ${HOST}:${PORT}`)
+    })
+    server.on('error', (err) => {
+      console.error('Server error, exiting:', err)
+      process.exit(1)
+    })
+    startTimers()
+  } catch (err) {
+    console.error('Startup failed, exiting:', err)
+    process.exit(1)
+  }
 }
 
 start()
