@@ -136,17 +136,19 @@ const withTimeout = (promise, ms) => Promise.race([
   new Promise((resolve) => setTimeout(resolve, ms)),
 ])
 
-// A payment row belongs to an order, a student (training enrolment) or a
-// pre-order - looks up whichever public token it resolves to, and which
-// query param name the customer site expects it back under. whereClause
-// must reference the payment row as "p".
+// A payment row belongs to an order, a student (training enrolment) or -
+// ozow_payments only, since pre-orders are Ozow-only - a pre-order. Looks up
+// whichever public token it resolves to, and which query param name the
+// customer site expects it back under. whereClause must reference the
+// payment row as "p".
 async function lookupPublicToken(table, whereClause, params) {
+  const hasPreorders = table === 'ozow_payments'
   const result = await pool.query(
-    `SELECT o.public_token AS order_token, s.public_token AS student_token, pre.public_token AS preorder_token
+    `SELECT o.public_token AS order_token, s.public_token AS student_token, ${hasPreorders ? 'pre.public_token' : 'NULL'} AS preorder_token
      FROM ${table} p
      LEFT JOIN orders o ON o.id = p.order_id
      LEFT JOIN students s ON s.id = p.student_id
-     LEFT JOIN preorders pre ON pre.id = p.preorder_id
+     ${hasPreorders ? 'LEFT JOIN preorders pre ON pre.id = p.preorder_id' : ''}
      WHERE ${whereClause}`,
     params
   )
